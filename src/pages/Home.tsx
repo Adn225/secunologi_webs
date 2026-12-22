@@ -21,6 +21,30 @@ import { useCart } from '../contexts/CartContext';
 import { useExperience } from '../contexts/ExperienceContext';
 import { useData } from '../contexts/DataContext';
 
+// Campagne locale à l’accueil. Les réglages enregistrés restent intacts.
+// Une autre campagne ou un retour au carrousel garde la priorité.
+function bannerForHome(settings: HomeBannerSettings, now = Date.now()): HomeBannerSettings {
+  if (
+    now < Date.parse('2026-12-22T00:00:00Z') ||
+    now >= Date.parse('2026-12-26T00:00:00Z') ||
+    settings.mode !== 'video' ||
+    settings.title !== 'Sécurisez vos accès' ||
+    settings.subtitle !== 'Des solutions de contrôle d’accès adaptées à votre site.' ||
+    settings.button_label !== 'Découvrir les solutions' ||
+    (settings.poster_url && settings.poster_url !== '/hero/securite-solutions.svg')
+  ) return settings;
+
+  return {
+    mode: 'video',
+    video_url: '/hero/secunologie-noel-2026-hikvision.mp4',
+    poster_url: '/hero/secunologie-noel-2026-hikvision.jpg',
+    title: 'À Noël, offrez la sécurité',
+    subtitle: 'Installation à Abidjan.',
+    button_label: 'Demander un devis gratuit',
+    button_page: 'contact',
+  };
+}
+
 interface HomeProps {
   onNavigate: (page: string) => void;
   onViewProduct: (product: Product) => void;
@@ -112,7 +136,7 @@ const Home: React.FC<HomeProps> = ({ onNavigate, onViewProduct }) => {
     const controller = new AbortController();
     fetchHomeBanner(controller.signal)
       .then(settings => {
-        if (!controller.signal.aborted) setBanner(settings);
+        if (!controller.signal.aborted) setBanner(bannerForHome(settings));
       })
       .catch(() => {
         // The carousel remains available while the settings are unavailable.
