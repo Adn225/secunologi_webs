@@ -1,3 +1,4 @@
+import ProductImage from './ProductImage';
 import React, { useMemo, useState } from 'react';
 import { ShoppingCart, Eye, Star } from 'lucide-react';
 import { Product } from '../types';
@@ -60,12 +61,12 @@ const ProductCard: React.FC<ProductCardProps> = ({ product, onViewDetails }) => 
       aria-label={`Voir les détails du produit ${product.name}`}
     >
       <div className="relative overflow-hidden">
-        <img
+        <ProductImage
           src={product.image}
           alt={product.name}
           loading="lazy"
           decoding="async"
-          className="w-full h-48 object-cover group-hover:scale-105 transition-transform duration-300"
+          className="w-full h-48 object-contain bg-white group-hover:scale-105 transition-transform duration-300"
         />
         <div className="absolute top-2 left-2">
           <span className="bg-brand-green-600 text-white px-2 py-1 rounded text-xs font-medium">

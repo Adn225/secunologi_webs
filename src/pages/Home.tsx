@@ -1,3 +1,4 @@
+import ProductImage from '../components/ProductImage';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
@@ -433,10 +434,10 @@ const Home: React.FC<HomeProps> = ({ onNavigate, onViewProduct }) => {
                 )}
               </div>
               <div className="flex-1 bg-white text-gray-900 rounded-2xl shadow-2xl p-6 w-full">
-                <img
+                <ProductImage
                   src={dealProduct.image}
                   alt={dealProduct.name}
-                  className="w-full h-56 object-cover rounded-xl mb-4"
+                  className="w-full h-56 object-contain bg-white rounded-xl mb-4"
                 />
                 <h3 className="text-xl font-semibold mb-3">Ce qui est inclus :</h3>
                 <ul className="space-y-2 text-sm text-gray-700">

@@ -1,3 +1,4 @@
+import ProductImage from '../components/ProductImage';
 import React, { useState } from 'react';
 import { Trash2, Plus, Minus, CreditCard, Smartphone, CheckCircle } from 'lucide-react';
 import { useCart } from '../contexts/CartContext';
@@ -128,10 +129,10 @@ const Cart: React.FC<CartProps> = ({ onNavigate }) => {
             {state.items.map((item) => (
               <div key={item.product.id} className="bg-white rounded-lg shadow p-6">
                 <div className="flex items-center gap-4">
-                  <img
+                  <ProductImage
                     src={item.product.image}
                     alt={item.product.name}
-                    className="w-20 h-20 object-cover rounded-lg"
+                    className="w-20 h-20 object-contain bg-white rounded-lg"
                   />
                   
                   <div className="flex-1">

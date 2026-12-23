@@ -1,3 +1,4 @@
+import ProductImage from './ProductImage';
 import React, { useEffect } from 'react';
 import { Download, X } from 'lucide-react';
 import { Product } from '../types';
@@ -72,7 +73,7 @@ const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({ product, onCl
 
         <div className="p-6 grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div>
-            <img src={product.image} alt={product.name} className="w-full h-72 object-cover rounded-lg" />
+            <ProductImage src={product.image} alt={product.name} className="w-full h-72 object-contain bg-white rounded-lg" />
             <h3 className="text-2xl font-semibold mt-4 text-gray-900">{product.name}</h3>
             <p className="mt-2 text-gray-600">{product.description}</p>
           </div>
