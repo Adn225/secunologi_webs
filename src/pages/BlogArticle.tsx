@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../utils/supabase';
+import { visibleArticle } from '../utils/catalog';
 import { ArrowLeft, Calendar, Tag, Image as ImageIcon } from 'lucide-react';
 
 interface BlogArticleProps {
@@ -8,22 +9,23 @@ interface BlogArticleProps {
 }
 
 const BlogArticle: React.FC<BlogArticleProps> = ({ articleId, onNavigate }) => {
-  const [post, setPost] = useState<any>(null);
+  const [post, setPost] = useState<{ title: string; image: string; content: string; excerpt: string; created_at: string; category: string } | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const BRAND_COLOR = '#5BA486';
+  const BRAND_COLOR = '#356D57';
 
   useEffect(() => {
     const fetchPost = async () => {
-      if (!articleId) return; // On utilise articleId au lieu de id
+      if (!articleId) { setLoading(false); return; }
       
       const { data, error } = await supabase
         .from('blog_posts')
         .select('*')
         .eq('id', articleId)
+        .eq('published', true)
         .single();
 
-      if (data) {
+      if (data && visibleArticle(data.title)) {
         setPost(data);
       } else {
         console.error("Erreur ou article introuvable :", error);
@@ -49,7 +51,7 @@ const BlogArticle: React.FC<BlogArticleProps> = ({ articleId, onNavigate }) => {
       <div className="min-h-screen pt-32 pb-12 flex flex-col justify-center items-center bg-gray-50 px-4">
         <h1 className="text-3xl font-bold text-gray-900 mb-4">Article introuvable</h1>
         <p className="text-gray-600 mb-8">Désolé, cet article n'existe pas ou a été retiré.</p>
-        <button onClick={() => onNavigate('blog')} className="...">
+        <button onClick={() => onNavigate('blog')} className="inline-flex items-center gap-2 font-bold text-brand-green-900 underline">
             Retour au blog
         </button>
       </div>
@@ -61,7 +63,7 @@ const BlogArticle: React.FC<BlogArticleProps> = ({ articleId, onNavigate }) => {
       
       {/* BANNIÈRE DE L'IMAGE DE COUVERTURE */}
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 mb-10">
-        <button onClick={() => onNavigate('blog')} className="..."> 
+        <button onClick={() => onNavigate('blog')} className="inline-flex items-center gap-2 font-bold text-brand-green-900 underline">
             <ArrowLeft size={20} /> 
             Retour aux articles 
         </button>
@@ -118,7 +120,7 @@ const BlogArticle: React.FC<BlogArticleProps> = ({ articleId, onNavigate }) => {
             <p className="text-gray-600 mb-6 max-w-xl">
               Les experts de Secunologie sont à votre disposition pour vous conseiller sur le meilleur matériel adapté à vos besoins en Côte d'Ivoire.
             </p>
-            <button onClick={() => onNavigate('contact')} className="...">
+            <button onClick={() => onNavigate('contact')} className="inline-flex items-center gap-2 font-bold text-brand-green-900 underline">
                 Contactez-nous
             </button>
           </div>

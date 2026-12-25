@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../utils/supabase';
 import { useAuth } from '../contexts/AuthContext';
-import { LogOut, User, ShieldCheck, Package, ArrowRight, Mail, Lock, CheckCircle2, Clock3, AlertCircle, FileText } from 'lucide-react';
+import { LogOut, User, ShieldCheck, Package, ArrowRight, CheckCircle2, Clock3, AlertCircle, FileText } from 'lucide-react';
 interface AccountProps {
   onNavigate: (page: string) => void;
 }
@@ -16,9 +16,9 @@ const Account: React.FC<AccountProps> = ({ onNavigate }) => {
   id: string;
   date: string;
   total: number;
-  status?: 'pending' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled';
+  status?: string;
   payment_method?: string;
-  items?: { name: string; quantity: number; price: number }[];
+  items?: { name?: string; product?: { name: string }; quantity: number }[];
 };
 
   const [orders, setOrders] = useState<Order[]>([]);
@@ -29,23 +29,24 @@ const Account: React.FC<AccountProps> = ({ onNavigate }) => {
   const [profileSaving, setProfileSaving] = useState(false);
 
   
+  const [historyStatus, setHistoryStatus] = useState<'loading' | 'ok' | 'error'>('loading');
   useEffect(() => {
-    document.title = 'Mon Espace Client | SecunologieCI';
-    if (user) {
-      setProfileName(user.user_metadata?.full_name || '');
-      setProfilePhone(user.user_metadata?.phone || '');
-      fetchOrders();
+    if (!user) return;
+    let active = true;
+    setProfileName(user.user_metadata?.full_name || '');
+    setProfilePhone(user.user_metadata?.phone || '');
+    const load = (column: 'userId' | 'user_id') => supabase.from('orders')
+      .select('*').eq(column, user.id).order('date', { ascending: false });
+    async function history() {
+      const first = await load('userId');
+      const result = first.error?.code === '42703' ? await load('user_id') : first;
+      if (!active) return;
+      setOrders(result.data ?? []);
+      setHistoryStatus(result.error ? 'error' : 'ok');
     }
+    void history();
+    return () => { active = false; };
   }, [user]);
-
-  const fetchOrders = async () => {
-    const { data } = await supabase
-      .from('orders')
-      .select('*')
-      .eq('user_id', user?.id)
-      .order('date', { ascending: false });
-    if (data) setOrders(data);
-  };
 
   const handleSocialLogin = async (provider: 'google' | 'facebook' | 'azure') => {
     await supabase.auth.signInWithOAuth({
@@ -100,16 +101,20 @@ const Account: React.FC<AccountProps> = ({ onNavigate }) => {
 
   const statusMeta = (status?: Order['status']) => {
     switch (status) {
+      case 'Terminé':
+      case 'Payé':
+        return { label: status, className: 'text-green-800 bg-green-50', icon: <CheckCircle2 size={16} /> };
       case 'delivered':
         return { label: 'Livrée', className: 'text-green-700 bg-green-50', icon: <CheckCircle2 size={16} /> };
       case 'shipped':
         return { label: 'Expédiée', className: 'text-blue-700 bg-blue-50', icon: <Package size={16} /> };
       case 'confirmed':
         return { label: 'Confirmée', className: 'text-brand-green-700 bg-brand-green-50', icon: <CheckCircle2 size={16} /> };
+      case 'Annulé':
       case 'cancelled':
         return { label: 'Annulée', className: 'text-red-700 bg-red-50', icon: <AlertCircle size={16} /> };
       default:
-        return { label: 'En attente', className: 'text-amber-700 bg-amber-50', icon: <Clock3 size={16} /> };
+        return { label: !status || status === 'pending' ? 'En attente' : status, className: 'text-amber-700 bg-amber-50', icon: <Clock3 size={16} /> };
     }
   };
 
@@ -124,8 +129,9 @@ const Account: React.FC<AccountProps> = ({ onNavigate }) => {
   };
 
   if (user) {
-    const regularOrders = orders.filter(o => o.payment_method !== 'devis');
-    const quoteRequests = orders.filter(o => o.payment_method === 'devis');
+    const isQuote = (order: Order) => order.payment_method === 'devis' || /devis/i.test(order.status ?? '');
+    const regularOrders = orders.filter(o => !isQuote(o));
+    const quoteRequests = orders.filter(isQuote);
     const displayList = activeTab === 'orders' ? regularOrders : quoteRequests;
 
     return (
@@ -146,7 +152,7 @@ const Account: React.FC<AccountProps> = ({ onNavigate }) => {
                 <p className="text-gray-500">{user.email}</p>
               </div>
             </div>
-            <div className="flex gap-3">
+            <div className="flex flex-wrap gap-3">
               {isAdmin && (
                 <button onClick={() => onNavigate('admin')} className="bg-gray-900 text-white px-6 py-2.5 rounded-xl font-bold flex items-center gap-2 hover:bg-black transition-all">
                   <ShieldCheck size={20} /> Administration
@@ -191,7 +197,9 @@ const Account: React.FC<AccountProps> = ({ onNavigate }) => {
             </div>
 
             <div className="p-8">
-              {displayList.length === 0 ? (
+              {historyStatus !== 'ok' ? (
+                <p role="status">{historyStatus === 'loading' ? 'Chargement de votre historique…' : 'Historique indisponible. Veuillez réessayer.'}</p>
+              ) : displayList.length === 0 ? (
                 <div className="text-center py-10">
                   <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-gray-50 mb-4 text-gray-300">
                     {activeTab === 'orders' ? <Package size={32} /> : <FileText size={32} />}
@@ -207,15 +215,10 @@ const Account: React.FC<AccountProps> = ({ onNavigate }) => {
                       <div>
                         <div className="flex items-center gap-3 mb-1">
                           <p className="font-extrabold text-gray-900 text-lg">
-                            {activeTab === 'orders' ? 'Commande' : 'Devis'} #{order.id.slice(0,8).toUpperCase()}
+                            {activeTab === 'orders' ? 'Commande' : 'Devis'} #{String(order.id).slice(0,8).toUpperCase()}
                           </p>
-                          <span className={`px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider rounded-lg ${getStatusColor(order.status)} flex items-center gap-1`}>
-                            {order.status === 'pending' && <Clock3 size={10} />}
-                            {order.status === 'confirmed' && <CheckCircle2 size={10} />}
-                            {order.status === 'shipped' && <Package size={10} />}
-                            {order.status === 'delivered' && <CheckCircle2 size={10} />}
-                            {order.status === 'cancelled' && <AlertCircle size={10} />}
-                            {order.status === 'pending' ? 'En attente' : order.status === 'confirmed' ? 'Confirmée' : order.status === 'shipped' ? 'Expédiée' : order.status === 'delivered' ? 'Livrée' : 'Annulée'}
+                          <span className={'inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold ' + statusMeta(order.status).className}>
+                            {statusMeta(order.status).icon}{statusMeta(order.status).label}
                           </span>
                         </div>
                         <p className="text-sm font-medium text-gray-400 flex items-center gap-1.5">
@@ -238,37 +241,18 @@ const Account: React.FC<AccountProps> = ({ onNavigate }) => {
               )}
             </div>
           </div>
-            <div className="p-8">
-              {orders.length === 0 ? (
-                <p className="text-center text-gray-500">Aucune commande pour le moment.</p>
-              ) : (
-                <div className="grid gap-4">
-                  {orders.map(order => {
-                    const meta = statusMeta(order.status);
-                    return (
-                    <button type="button" key={order.id} onClick={() => setSelectedOrder(order)} className="w-full text-left p-4 border border-gray-100 rounded-2xl flex justify-between items-center hover:border-brand-green-200 transition-all">
-                      <div>
-                        <p className="font-bold text-gray-900">Commande #{order.id.slice(0, 8).toUpperCase()}</p>
-                        <p className="text-xs text-gray-400">{new Date(order.date).toLocaleDateString('fr-FR')}</p>
-                      </div>
-                      <div className="flex flex-col items-end gap-2">
-                        <p className="font-bold text-brand-green-700">{order.total.toLocaleString()} FCFA</p>
-                        <div className={`px-3 py-1 rounded-full text-xs font-bold inline-flex items-center gap-1 ${meta.className}`}>{meta.icon}{meta.label}</div>
-                      </div>
-                    </button>
-                  );})}
-                </div>
-              )}
-            </div>
           </div>
         </div>
 
           {selectedOrder && (
             <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setSelectedOrder(null)}>
               <div className="bg-white max-w-lg w-full rounded-3xl p-6" onClick={e => e.stopPropagation()}>
-                <h3 className="text-xl font-bold text-gray-900">Détail commande #{selectedOrder.id.slice(0,8).toUpperCase()}</h3>
+                <h3 className="text-xl font-bold text-gray-900">{isQuote(selectedOrder) ? 'Devis' : 'Commande'} #{String(selectedOrder.id).slice(0,8).toUpperCase()}</h3>
                 <p className="text-sm text-gray-500 mt-1">Date: {new Date(selectedOrder.date).toLocaleDateString('fr-FR')}</p>
                 <p className="font-bold text-brand-green-700 mt-4">Total: {selectedOrder.total.toLocaleString()} FCFA</p>
+                {Array.isArray(selectedOrder.items) && <ul className="mt-4 max-h-56 space-y-2 overflow-auto text-sm">
+                  {selectedOrder.items.map((item, i) => <li key={i}>{item.quantity} × {item.product?.name || item.name || 'Article'}</li>)}
+                </ul>}
                 <button type="button" onClick={() => setSelectedOrder(null)} className="mt-6 px-4 py-2 bg-gray-900 text-white rounded-xl">Fermer</button>
               </div>
             </div>
@@ -310,7 +294,7 @@ const Account: React.FC<AccountProps> = ({ onNavigate }) => {
         <form onSubmit={handleAuth} className="space-y-4">
           <input required type="email" placeholder="Email" value={email} onChange={e => setEmail(e.target.value)} className="w-full px-5 py-3.5 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-brand-green-500 outline-none" />
           <input required type="password" placeholder="Mot de passe" value={password} onChange={e => setPassword(e.target.value)} className="w-full px-5 py-3.5 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-brand-green-500 outline-none" />
-          <button disabled={loading} type="submit" className="w-full bg-brand-green-600 text-white py-4 rounded-xl font-bold text-lg shadow-lg hover:bg-brand-green-700 transition-all disabled:opacity-70">{loading ? 'Connexion...' : 'Se connecter'}</button>
+          <button disabled={loading} type="submit" className="w-full bg-brand-green-800 text-white py-4 rounded-xl font-bold text-lg shadow-lg hover:bg-brand-green-700 transition-all disabled:opacity-70">{loading ? 'Connexion...' : 'Se connecter'}</button>
           <button type="button" onClick={sendPasswordReset} className="text-sm text-brand-green-700 font-semibold hover:underline">Mot de passe oublié ?</button>
         </form>
 

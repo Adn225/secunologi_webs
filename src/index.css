@@ -1,3 +1,10 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@media print {
+  body:has(.product-sheet[open]) #root > div > :not(.product-sheet) { display: none !important; }
+  body:has(.product-sheet[open]) { overflow: visible !important; }
+  dialog.product-sheet[open] { position: static; width: 100%; max-height: none; overflow: visible; }
+  dialog.product-sheet[open]::backdrop { background: white; }
+}

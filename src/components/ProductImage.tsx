@@ -29,9 +29,10 @@ function Photo({ src, alt, className, loading = 'lazy', ...props }: Props) {
       <span
         role="img"
         aria-label={`Photo indisponible pour ${alt}`}
-        className={`${className} flex items-center justify-center text-gray-400`}
+        className={`${className} flex flex-col items-center justify-center gap-2 overflow-hidden rounded-lg bg-slate-50 text-center text-slate-500`}
       >
-        <ImageOff aria-hidden="true" size={28} strokeWidth={1.5} />
+        <ImageOff aria-hidden="true" size={24} strokeWidth={1.5} />
+        {!className?.match(/\bh-(?:12|16|20)\b/) && <span className="text-xs">Photo à venir</span>}
       </span>
     );
   }

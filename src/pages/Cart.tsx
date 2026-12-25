@@ -1,240 +1,151 @@
+import { useMemo, useState } from 'react';
+import { Trash2, Plus, Minus, CheckCircle, MessageCircle } from 'lucide-react';
 import ProductImage from '../components/ProductImage';
-import React, { useState } from 'react';
-import { Trash2, Plus, Minus, CreditCard, Smartphone, CheckCircle } from 'lucide-react';
+import TopologyPlanner from '../components/TopologyPlanner';
 import { useCart } from '../contexts/CartContext';
 import { useAuth } from '../contexts/AuthContext';
+import { fetchCartProducts } from '../services/api';
 import { supabase } from '../utils/supabase';
-import TopologyPlanner from '../components/TopologyPlanner';
+import { cartTotal, lineTotal, money, unitPrice, validItem } from '../utils/catalog';
+import { productPath, whatsapp } from '../utils/contact';
 
-interface CartProps {
-  onNavigate: (page: string) => void;
-}
+type Props = { onNavigate: (page: string) => void; onQuote: (text: string) => void };
+type RequestType = 'order' | 'devis';
 
-const Cart: React.FC<CartProps> = ({ onNavigate }) => {
-  const { state, dispatch } = useCart();
+export default function Cart({ onNavigate, onQuote }: Props) {
+  const { state: { items, total }, ready, notice, dispatch, finishCheckout } = useCart();
   const { user } = useAuth();
-  
-  // Nouveaux états pour gérer la validation
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [orderSuccess, setOrderSuccess] = useState(false);
+  const [showLargePlan, setShowLargePlan] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [success, setSuccess] = useState<RequestType | null>(null);
+  const [error, setError] = useState('');
+  const plan = useMemo(() => items.map(({ product, quantity }) => ({
+    id: product.id, name: product.name, category: product.category, quantity,
+  })), [items]);
 
-  const formatPrice = (price: number) => {
-    return new Intl.NumberFormat('fr-FR').format(price) + ' FCFA';
-  };
-
-  const updateQuantity = (id: string, quantity: number) => {
-    dispatch({ type: 'UPDATE_QUANTITY', payload: { id, quantity } });
-  };
-
-  const removeItem = (id: string) => {
-    dispatch({ type: 'REMOVE_ITEM', payload: id });
-  };
-
-  // FONCTION MAGIQUE : Création de la commande
-  const handleCheckout = async (method: 'mobile_money' | 'card' | 'devis') => {
-    if (!user) return; // Sécurité supplémentaire (même si ProtectedRoute gère déjà ça)
-    
-    setIsSubmitting(true);
+  async function checkout(method: RequestType) {
+    if (!user || submitting || !ready || !items.length || !items.every(validItem)) return;
+    setSubmitting(true);
+    setError('');
     try {
-      // 1. On crée la commande dans la table orders
-      // Note : On utilise "userId" en camelCase car c'est le format de votre table existante
-      const { error: orderError } = await supabase.from('orders').insert([{
-        userId: user.id,
-        total: state.total,
-        status: method === 'devis' ? 'Devis demandé' : 'En attente de paiement',
-        items: state.items // <--- LA SOLUTION EST ICI : on envoie le contenu du panier !
-      }]);
-
-      if (orderError) throw orderError;
-
-      // 2. On vide le panier localement (Context)
-      dispatch({ type: 'CLEAR_CART' });
-
-      // 3. On vide le panier sauvegardé dans le cloud
-      await supabase.from('cart_items').delete().eq('user_id', user.id);
-
-      // 4. On affiche l'écran de succès
-      setOrderSuccess(true);
-
-    } catch (error) {
-      console.error("Erreur lors de la validation:", error);
-      alert("Une erreur est survenue lors de l'enregistrement de votre commande. Veuillez réessayer.");
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  // VUE 1 : LA COMMANDE EST UN SUCCÈS
-  if (orderSuccess) {
-    return (
-      <div className="min-h-screen bg-gray-50 pt-8">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="bg-white rounded-lg shadow-lg p-12 text-center">
-            <div className="flex justify-center mb-6">
-              <CheckCircle className="h-20 w-20 text-brand-green-600" />
-            </div>
-            <h1 className="text-3xl font-bold text-gray-900 mb-4">Commande confirmée ! 🎉</h1>
-            <p className="text-lg text-gray-600 mb-8">
-              Votre demande a bien été enregistrée en toute sécurité. Notre équipe Secunologie va la traiter dans les plus brefs délais.
-            </p>
-            <div className="flex justify-center gap-4">
-              <button
-                onClick={() => onNavigate('account')}
-                className="bg-brand-green-600 text-white px-8 py-3 rounded-lg font-semibold hover:bg-brand-green-700 transition-colors"
-              >
-                Suivre ma commande
-              </button>
-              <button
-                onClick={() => onNavigate('catalog')}
-                className="bg-gray-100 text-gray-700 px-8 py-3 rounded-lg font-semibold hover:bg-gray-200 transition-colors"
-              >
-                Retour au catalogue
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
+      const fresh = await fetchCartProducts(items.map(i => i.product.id));
+      const catalog = new Map(fresh.map(p => [p.id, p]));
+      const verified = items.flatMap(({ product, quantity }) => {
+        const current = catalog.get(product.id);
+        return current && validItem({ product: current, quantity }) ? [{ product: current, quantity }] : [];
+      });
+      if (verified.length !== items.length || verified.some(({ product }, index) =>
+        unitPrice(product) !== unitPrice(items[index].product) || product.name !== items[index].product.name
+      )) {
+        dispatch({ type: 'SET_CART', payload: verified });
+        setError('Le prix ou la disponibilité a changé. Vérifiez le panier actualisé avant de confirmer. Aucune demande envoyée.');
+        return;
+      }
+      const payload = {
+        total: cartTotal(verified), status: method === 'devis' ? 'Devis demandé' : 'En attente de paiement',
+        items: verified.map(({ product, quantity }) => ({
+          quantity, product: { ...product, price: unitPrice(product) },
+        })),
+      };
+      const result = await supabase.from('orders').insert([{ ...payload, userId: user.id }]);
+      // Only retry a schema rejection, never a timeout or an ambiguous insert.
+      if (result.error) {
+        if (result.error.code !== 'PGRST204' || !result.error.message.includes('userId')) throw result.error;
+        const retry = await supabase.from('orders').insert([{ ...payload, user_id: user.id }]);
+        if (retry.error) throw retry.error;
+      }
+      await finishCheckout(verified);
+      setSuccess(method);
+      window.scrollTo(0, 0);
+    } catch {
+      setError('Impossible de confirmer l’enregistrement. Vérifiez votre espace client avant de réessayer.');
+    } finally { setSubmitting(false); }
   }
 
-  // VUE 2 : LE PANIER EST VIDE
-  if (state.items.length === 0) {
-    return (
-      <div className="min-h-screen bg-gray-50 pt-8">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center py-16">
-            <h1 className="text-3xl font-bold text-gray-900 mb-4">Votre panier est vide</h1>
-            <p className="text-gray-600 mb-8">Découvrez nos produits de sécurité et ajoutez-les à votre panier</p>
-            <button
-              onClick={() => onNavigate('catalog')}
-              className="bg-brand-green-600 text-white px-8 py-3 rounded-lg font-semibold hover:bg-brand-green-700 transition-colors"
-            >
-              Voir le catalogue
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const button = 'block w-full rounded-xl bg-brand-green-800 px-4 py-3 text-center text-sm font-bold text-white hover:bg-brand-green-900 disabled:opacity-50';
+  const secondary = 'block w-full rounded-xl border border-brand-green-800 px-4 py-3 text-center text-sm font-bold text-brand-green-900 hover:bg-brand-green-50 disabled:opacity-50';
+  const request = [
+    'Bonjour Secunologie, je souhaite un devis pour les articles suivants.',
+    ...items.map(({ product, quantity }) => `${quantity} × ${product.name} (réf. ${product.id})`),
+    'Montant indicatif du matériel — ' + money(total) + '. Merci de préciser la pose et la livraison séparément.',
+  ].join('\n');
 
-  // VUE 3 : LE PANIER NORMAL
   return (
-    <div className="min-h-screen bg-gray-50 pt-8">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
-        <h1 className="text-3xl font-bold text-gray-900 mb-8">Votre panier</h1>
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          {/* Cart Items */}
-          <div className="lg:col-span-2 space-y-4">
-            {state.items.map((item) => (
-              <div key={item.product.id} className="bg-white rounded-lg shadow p-6">
-                <div className="flex items-center gap-4">
-                  <ProductImage
-                    src={item.product.image}
-                    alt={item.product.name}
-                    className="w-20 h-20 object-contain bg-white rounded-lg"
-                  />
-                  
-                  <div className="flex-1">
-                    <h3 className="font-semibold text-gray-900">{item.product.name}</h3>
-                    <p className="text-sm text-gray-600">{item.product.brand}</p>
-                    <p className="text-lg font-bold text-brand-green-700">
-                      {formatPrice(item.product.price)}
-                    </p>
-                  </div>
-                  
-                  <div className="flex items-center gap-3">
-                    <button
-                      onClick={() => updateQuantity(item.product.id, item.quantity - 1)}
-                      className="p-1 hover:bg-gray-100 rounded"
-                    >
-                      <Minus className="h-4 w-4" />
-                    </button>
-                    <span className="w-8 text-center font-semibold">{item.quantity}</span>
-                    <button
-                      onClick={() => updateQuantity(item.product.id, item.quantity + 1)}
-                      className="p-1 hover:bg-gray-100 rounded"
-                    >
-                      <Plus className="h-4 w-4" />
-                    </button>
-                  </div>
-                  
-                  <button
-                    onClick={() => removeItem(item.product.id)}
-                    className="text-red-500 hover:text-red-700 p-2"
-                  >
-                    <Trash2 className="h-5 w-5" />
-                  </button>
-                </div>
-              </div>
-            ))}
+    <div className="min-h-[60vh] bg-slate-50 px-4 py-10 sm:px-8">
+      <div className="mx-auto max-w-6xl">
+        {notice && <p role="status" className="mb-4 rounded-xl bg-orange-50 p-4 text-orange-900">{notice}</p>}
+        {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-4 text-red-800">{error}</p>}
+        {submitting && !items.length ? (
+          <p role="status">Demande enregistrée. Mise à jour du panier…</p>
+        ) : !ready ? (
+          <p role="status">{notice ? 'Rechargez la page pour réessayer.' : 'Vérification du panier…'}</p>
+        ) : success ? (
+          <section className="mx-auto max-w-lg space-y-5 rounded-2xl bg-white p-8 text-center">
+            <CheckCircle className="mx-auto text-brand-green-800" size={46} />
+            <h1 className="text-2xl font-bold">{success === 'devis' ? 'Demande de devis enregistrée' : 'Commande enregistrée'}</h1>
+            <p>{success === 'devis' ? 'Retrouvez votre demande dans votre espace client.' : 'Paiement en attente. Aucun débit en ligne. Contactez notre équipe pour finaliser le règlement.'}</p>
+            <button className={button} onClick={() => onNavigate('account')}>Voir mon espace client</button>
+            <button className={secondary} onClick={() => onNavigate('catalog')}>Retour au catalogue</button>
+          </section>
+        ) : !items.length ? (
+          <section className="mx-auto max-w-sm space-y-6 text-center">
+            <h1 className="text-2xl font-bold">Votre panier est vide</h1>
+            <button className={button} onClick={() => onNavigate('catalog')}>Voir le catalogue</button>
+            <a href="/devis" className={secondary}>Préparer un devis</a>
+          </section>
+        ) : <>
+          <h1 className="mb-6 text-3xl font-bold text-brand-green-900">Votre panier</h1>
+          <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
+            <div className="min-w-0 space-y-4">
+              {items.map(item => {
+                const { product, quantity } = item;
+                const update = (n: number) => dispatch({ type: 'UPDATE_QUANTITY', payload: { id: product.id, quantity: n } });
+                return (
+                  <article key={product.id} className="flex flex-wrap items-center gap-4 rounded-2xl border bg-white p-4">
+                    <ProductImage src={product.image} alt={product.name} className="h-16 w-16 object-contain" />
+                    <div className="min-w-0 flex-1 basis-36 break-words">
+                      <a href={productPath(product.id)} className="font-bold hover:underline">{product.name}</a>
+                      <p className="text-sm text-slate-600">{money(unitPrice(product))} l’unité</p>
+                      <strong className="text-brand-green-900">{money(lineTotal(item))}</strong>
+                    </div>
+                    <fieldset disabled={submitting} className="flex items-center gap-2">
+                      <button aria-label="Retirer une unité" className="p-3" onClick={() => update(quantity - 1)}><Minus size={16} /></button>
+                      <span>{quantity}</span>
+                      <button aria-label="Ajouter une unité" className="p-3" onClick={() => update(quantity + 1)}><Plus size={16} /></button>
+                      <button aria-label={'Supprimer ' + product.name} className="p-3 text-red-700" onClick={() => update(0)}><Trash2 size={18} /></button>
+                    </fieldset>
+                  </article>
+                );
+              })}
+              <button className="font-semibold text-brand-green-900 underline" onClick={() => onNavigate('catalog')}>Poursuivre mes achats</button>
+            </div>
+            <aside className="h-fit space-y-4 rounded-2xl border bg-white p-5">
+              <h2 className="font-semibold">Total du matériel</h2>
+              <div className="text-2xl font-bold text-brand-green-900">{money(total)}</div>
+              <p className="text-sm text-slate-600">Livraison gratuite sur Abidjan. Pose sur devis.</p>
+              {!user && <button className={button} onClick={() => onQuote(request)}>Demander un devis sans compte</button>}
+              {request.length < 1400 && <a className={secondary} href={whatsapp(request)} rel="noopener noreferrer" target="_blank">
+                <MessageCircle size={16} className="mr-2 inline" />Devis par WhatsApp
+              </a>}
+              {user ? <>
+                <button className={secondary} disabled={submitting} onClick={() => checkout('devis')}>Demander un devis</button>
+                <p className="border-t pt-4 text-sm text-slate-600">Règlement à convenir avec l’équipe. Aucun débit lors de l’enregistrement.</p>
+                <button className={button} disabled={submitting} onClick={() => checkout('order')}>
+                  {submitting ? 'Vérification…' : 'Enregistrer la commande'}
+                </button>
+              </> : <button className={secondary} onClick={() => onNavigate('account')}>Se connecter pour commander</button>}
+            </aside>
           </div>
-
-          {/* Order Summary */}
-          <div className="bg-white rounded-lg shadow p-6 h-fit">
-            <h2 className="text-xl font-bold text-gray-900 mb-4">Résumé de la commande</h2>
-            
-            <div className="space-y-3 mb-6">
-              <div className="flex justify-between">
-                <span>Sous-total</span>
-                <span>{formatPrice(state.total)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span>Livraison</span>
-                <span>Gratuite</span>
-              </div>
-              <div className="border-t pt-3">
-                <div className="flex justify-between font-bold text-lg">
-                  <span>Total</span>
-                  <span className="text-brand-green-700">{formatPrice(state.total)}</span>
-                </div>
-              </div>
+          {!showLargePlan && items.reduce((n, item) => n + item.quantity, 0) > 50 ? (
+            <button className="mt-6 rounded-lg border p-3 text-sm" onClick={() => setShowLargePlan(true)}>Afficher le schéma de cette grande installation</button>
+          ) : (
+            <div className="mt-8 min-w-0 overflow-auto">
+              <p className="mb-3 text-sm text-slate-600">Schéma indicatif à faire valider. Les éléments d’infrastructure ajoutés au schéma ne sont pas facturés dans le panier.</p>
+              <TopologyPlanner items={plan} />
             </div>
-
-            <div className="space-y-3">
-              <h3 className="font-semibold text-gray-900">Valider la commande</h3>
-              
-              <button 
-                onClick={() => handleCheckout('mobile_money')}
-                disabled={isSubmitting}
-                className="w-full flex items-center justify-center gap-3 bg-orange-500 text-white py-3 rounded-lg font-semibold hover:bg-orange-600 transition-colors disabled:opacity-50"
-              >
-                <Smartphone className="h-5 w-5" />
-                {isSubmitting ? 'Traitement...' : 'Mobile Money'}
-              </button>
-              
-              <button 
-                onClick={() => handleCheckout('card')}
-                disabled={isSubmitting}
-                className="w-full flex items-center justify-center gap-3 bg-brand-green-600 text-white py-3 rounded-lg font-semibold hover:bg-brand-green-700 transition-colors disabled:opacity-50"
-              >
-                <CreditCard className="h-5 w-5" />
-                {isSubmitting ? 'Traitement...' : 'Carte bancaire'}
-              </button>
-              
-              <button
-                onClick={() => handleCheckout('devis')}
-                disabled={isSubmitting}
-                className="w-full border-2 border-gray-300 text-gray-700 py-3 rounded-lg font-semibold hover:bg-gray-50 transition-colors disabled:opacity-50"
-              >
-                {isSubmitting ? 'Traitement...' : 'Demander un devis'}
-              </button>
-            </div>
-
-            <div className="mt-6 text-sm text-gray-600">
-              <p>• Livraison gratuite sur Abidjan</p>
-              <p>• Installation disponible</p>
-              <p>• Garantie constructeur</p>
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-10">
-          <TopologyPlanner items={state.items} total={state.total} />
-        </div>
+          )}
+        </>}
       </div>
     </div>
   );
-};
-
-export default Cart;
+}

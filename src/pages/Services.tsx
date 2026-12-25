@@ -2,13 +2,13 @@ import React from 'react';
 import { Shield, Wrench, Users, Clock, CheckCircle, Phone } from 'lucide-react';
 
 interface ServicesProps {
-  onNavigate: (page: string) => void;
+  onNavigate: (page: string, topic?: string) => void;
 }
 
 const Services: React.FC<ServicesProps> = ({ onNavigate }) => {
   const services = [
     {
-      icon: Shield,
+      topic: 'installation', icon: Shield,
       title: 'Installation & Configuration',
       description: 'Installation professionnelle de vos systèmes de sécurité avec configuration optimale.',
       features: [
@@ -21,12 +21,12 @@ const Services: React.FC<ServicesProps> = ({ onNavigate }) => {
       price: 'À partir de 50 000 FCFA'
     },
     {
-      icon: Wrench,
+      topic: 'maintenance', icon: Wrench,
       title: 'Maintenance & Support',
       description: 'Maintenance préventive et curative pour garantir la performance de vos équipements.',
       features: [
         'Maintenance préventive',
-        'Intervention d\'urgence 24/7',
+        'Astreinte selon le contrat souscrit',
         'Mise à jour firmware',
         'Nettoyage des équipements',
         'Rapport détaillé'
@@ -34,7 +34,7 @@ const Services: React.FC<ServicesProps> = ({ onNavigate }) => {
       price: 'Contrat à partir de 25 000 FCFA/mois'
     },
     {
-      icon: Users,
+      topic: 'audit', icon: Users,
       title: 'Conseil & Audit',
       description: 'Audit de sécurité et recommandations personnalisées selon vos besoins.',
       features: [
@@ -81,10 +81,10 @@ const Services: React.FC<ServicesProps> = ({ onNavigate }) => {
                 </ul>
                 
                 <div className="border-t pt-6">
-                  <p className="text-lg font-semibold text-brand-green-700 mb-4">{service.price}</p>
+                  <p className="text-lg font-semibold text-brand-green-800 mb-4">{service.price}</p>
                   <button
-                    onClick={() => onNavigate('contact')}
-                    className="w-full bg-brand-green-600 text-white py-3 rounded-lg font-semibold hover:bg-brand-green-700 transition-colors"
+                    onClick={() => onNavigate('contact', service.topic)}
+                    className="w-full bg-brand-green-800 text-white py-3 rounded-lg font-semibold hover:bg-brand-green-700 transition-colors"
                   >
                     Demander un devis
                   </button>
@@ -94,7 +94,12 @@ const Services: React.FC<ServicesProps> = ({ onNavigate }) => {
           ))}
         </div>
 
-        {/* Process Section */}
+        <section className="mb-12 rounded-2xl bg-brand-green-50 p-6 sm:p-8">
+          <h2 className="text-2xl font-bold text-brand-green-900">Que faire vérifier lors de la maintenance ?</h2>
+          <p className="mt-3 max-w-4xl text-slate-700">Précisez les sites, le nombre d’appareils et les pannes rencontrées. Le devis peut inclure le nettoyage, un essai de relecture des vidéos, les tests d’alerte et un rapport de visite. Faites préciser la fréquence, les délais et les pièces incluses.</p>
+          <p className="mt-3 text-sm text-slate-700">L’étude initiale pour une installation est gratuite. L’audit approfondi et ses recommandations font l’objet d’une prestation distincte.</p>
+          <a href="/contact?sujet=maintenance" className="mt-4 inline-block font-bold text-brand-green-900 underline">Demander un contrat de maintenance</a>
+        </section>
         <section className="bg-white rounded-lg shadow-lg p-8 mb-16">
           <h2 className="text-3xl font-bold text-center text-gray-900 mb-12">
             Notre processus d'intervention
@@ -124,7 +129,7 @@ const Services: React.FC<ServicesProps> = ({ onNavigate }) => {
               }
             ].map((process, index) => (
               <div key={index} className="text-center">
-                <div className="bg-brand-green-600 text-white w-12 h-12 rounded-full flex items-center justify-center text-xl font-bold mx-auto mb-4">
+                <div className="bg-brand-green-800 text-white w-12 h-12 rounded-full flex items-center justify-center text-xl font-bold mx-auto mb-4">
                   {process.step}
                 </div>
                 <h3 className="font-semibold text-gray-900 mb-2">{process.title}</h3>
@@ -135,7 +140,7 @@ const Services: React.FC<ServicesProps> = ({ onNavigate }) => {
         </section>
 
         {/* Guarantees Section */}
-        <section className="bg-brand-green-600 text-white rounded-lg p-8 mb-16">
+        <section className="bg-brand-green-800 text-white rounded-lg p-8 mb-16">
           <h2 className="text-3xl font-bold text-center mb-12">Nos garanties</h2>
           
           <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
@@ -143,7 +148,7 @@ const Services: React.FC<ServicesProps> = ({ onNavigate }) => {
               {
                 icon: Clock,
                 title: 'Intervention rapide',
-                description: 'Délai d\'intervention sous 24h pour les urgences'
+                description: 'Délai précisé dans votre contrat de maintenance'
               },
               {
                 icon: CheckCircle,
@@ -153,7 +158,7 @@ const Services: React.FC<ServicesProps> = ({ onNavigate }) => {
               {
                 icon: Phone,
                 title: 'Support 24/7',
-                description: 'Hotline technique disponible jour et nuit'
+                description: 'Assistance d’urgence selon les conditions du contrat'
               }
             ].map((guarantee, index) => (
               <div key={index} className="text-center">
@@ -178,13 +183,11 @@ const Services: React.FC<ServicesProps> = ({ onNavigate }) => {
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <button
               onClick={() => onNavigate('contact')}
-              className="bg-brand-green-600 text-white px-8 py-4 rounded-lg font-semibold hover:bg-brand-green-700 transition-colors"
+              className="bg-brand-green-800 text-white px-8 py-4 rounded-lg font-semibold hover:bg-brand-green-700 transition-colors"
             >
               Nous contacter
             </button>
-            <button className="border-2 border-brand-green-600 text-brand-green-600 px-8 py-4 rounded-lg font-semibold hover:bg-brand-green-600 hover:text-white transition-colors">
-              Télécharger notre brochure
-            </button>
+            <a href="/devis" className="rounded-lg border-2 border-brand-green-800 px-6 py-4 font-semibold text-brand-green-900 hover:bg-brand-green-50">Préparer mon projet</a>
           </div>
         </section>
       </div>
