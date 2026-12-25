@@ -1,14 +1,26 @@
+import { isPublicProduct, normalize, validPrice } from '../utils/catalog';
+import { productImageUrl } from '../utils/productImage';
 import ProductImage from '../components/ProductImage';
 import React, { useEffect, useRef, useState } from 'react';
 import { supabase } from '../utils/supabase';
 import { 
-  ShieldAlert, Package, Tag, Edit2, Save, X, Plus, Image as ImageIcon,
+  ShieldAlert, Package, Edit2, Save, X, Plus, Image as ImageIcon,
   LayoutDashboard, TrendingUp, ShoppingCart, AlertCircle, Trophy, FileText, CheckCircle
 } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import { useAuth } from '../contexts/AuthContext';
 import JoditEditor from 'jodit-react';
 import HomeBannerAdmin from '../components/HomeBannerAdmin';
+
+import type { Product, CartItem } from '../types';
+
+type Inventory = Omit<Product, 'price'> & { price: number | null; purchasePrice: number | null };
+type Form = Omit<Inventory, 'id' | 'features' | 'purchasePrice' | 'promo_price'> &
+  { id: string | null; promo_price: number; newCategory: string };
+type RowEdit = Pick<Form, 'name' | 'price' | 'image' | 'promo_price' | 'instock' | 'category' | 'brand'>;
+type OrderRow = { id: string; items: CartItem[]; date: string; total: number; status: string };
+type BlogForm = { id: string | null; title: string; image: string; content: string; excerpt: string; published: boolean; category?: string };
+type Article = BlogForm & { id: string; created_at: string };
 
 type PurchasePriceEditor = {
   productId: string;
@@ -30,17 +42,17 @@ const AdminDashboard: React.FC = () => {
   const [activeTab, setActiveTab] = useState<keyof typeof adminTabs>('dashboard');
   const [loading, setLoading] = useState(true);
   
-  const [allOrders, setAllOrders] = useState<any[]>([]);
-  const [products, setProducts] = useState<any[]>([]);
+  const [allOrders, setAllOrders] = useState<OrderRow[]>([]);
+  const [products, setProducts] = useState<Inventory[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
   
   // États pour les Produits
   const [showForm, setShowForm] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
-  const initialFormState = { id: null, name: '', category: '', newCategory: '', price: 0, promo_price: 0, description: '', image: '', instock: true, brand: 'Hikvision' };
-  const [formData, setFormData] = useState<any>(initialFormState);
+  const initialFormState = { id: null, name: '', category: '', newCategory: '', price: 0, promo_price: 0, description: '', image: '', instock: false, brand: '' };
+  const [formData, setFormData] = useState<Form>(initialFormState);
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
-  const [rowDraft, setRowDraft] = useState<any>({});
+  const [rowDraft, setRowDraft] = useState<RowEdit>(initialFormState);
   const [purchasePriceEditor, setPurchasePriceEditor] = useState<PurchasePriceEditor | null>(null);
   const [savingPurchasePrice, setSavingPurchasePrice] = useState(false);
   const [purchasePriceError, setPurchasePriceError] = useState('');
@@ -53,11 +65,11 @@ const AdminDashboard: React.FC = () => {
   }, [editedPurchasePriceId, activeTab]);
 
   // NOUVEAU : États pour le Blog
-  const [blogPosts, setBlogPosts] = useState<any[]>([]);
+  const [blogPosts, setBlogPosts] = useState<Article[]>([]);
   const [showBlogForm, setShowBlogForm] = useState(false);
   const [isEditingBlog, setIsEditingBlog] = useState(false);
   const initialBlogState = { id: null, title: '', excerpt: '', content: '', image: '', published: false };
-  const [blogData, setBlogData] = useState<any>(initialBlogState);
+  const [blogData, setBlogData] = useState<BlogForm>(initialBlogState);
 
   const BRAND_COLOR = '#5BA486';
   
@@ -67,12 +79,21 @@ const AdminDashboard: React.FC = () => {
       const { data: ordersData } = await supabase.from('orders').select('*').order('date', { ascending: false });
       if (ordersData) setAllOrders(ordersData);
 
-      const { data: productsData, error: productsError } = await supabase
-        .from('products')
-        .select('*, product_purchase_prices(purchase_price)')
-        .order('name');
-      if (productsError) setCatalogError('Impossible de charger le catalogue et les prix d’achat.');
-      if (productsData) {
+      const productsData: Array<Omit<Inventory, 'purchasePrice'> & { product_purchase_prices?: {purchase_price?: number} }> = [];
+      let complete = true;
+      for (let start = 0; ; start += 500) {
+        const { data, error } = await supabase.from('products')
+          .select('*, product_purchase_prices(purchase_price)')
+          .order('name').order('id').range(start, start + 499);
+        if (error) {
+          setCatalogError('Impossible de charger le catalogue et les prix d’achat.');
+          complete = false;
+          break;
+        }
+        productsData.push(...data);
+        if (data.length < 500) break;
+      }
+      if (complete) {
         setProducts(productsData.map(({ product_purchase_prices, ...product }) => ({
           ...product,
           purchasePrice: product_purchase_prices?.purchase_price ?? null,
@@ -96,11 +117,35 @@ const AdminDashboard: React.FC = () => {
   const validOrders = allOrders.filter(order => order.status === 'Payé' || order.status === 'Terminé');
   const totalRevenue = validOrders.reduce((sum, order) => sum + (order.total || 0), 0);
   const totalOrdersCount = allOrders.length;
-  const outOfStockCount = products.filter(p => !p.instock).length;
+  const [limit, setLimit] = useState(50);
+  const [catalogView, setCatalogView] = useState('all');
+  const [catalogQuery, setCatalogQuery] = useState('');
+  const missingPhoto = (p: { name: string; image: string }) => !productImageUrl(p.image, p.name);
+  const filteredRows = products.filter(p => {
+    if (catalogView === 'hidden' && isPublicProduct(p)) return false;
+    if (catalogView === 'quote' && (!isPublicProduct(p) || validPrice(p.price))) return false;
+    if (catalogView === 'photos' && (!isPublicProduct(p) || !missingPhoto(p))) return false;
+    if (catalogView === 'brand' && !['', 'generique', 'hikvi'].includes(normalize(p.brand))) return false;
+    if (catalogView === 'summary' && p.description?.trim()) return false;
+    if (catalogView === 'promo' && !p.promo_price) return false;
+    return normalize([p.id, p.name, p.category, p.brand].join(' ')).replace(/ /g, '')
+      .includes(normalize(catalogQuery).replace(/ /g, ''));
+  });
+  function checkPrice(price: number | null, promo: number | null) {
+    if (price != null && (!Number.isFinite(Number(price)) || price < 0)) {
+      alert('Le prix doit être positif ou nul.');
+      return false;
+    }
+    if (promo && (!validPrice(promo) || Number(promo) >= Number(price))) {
+      alert('Le prix promotionnel doit être supérieur à 1 FCFA et inférieur au prix catalogue.');
+      return false;
+    }
+    return true;
+  }
   const totalProductsCount = products.length;
 
   const salesData = (() => {
-    const salesMap: any = {};
+    const salesMap: Record<string, number> = {};
     [...allOrders].reverse().forEach(order => {
       if (order.status === 'Payé' || order.status === 'Terminé') {
         const dateStr = new Date(order.date).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' });
@@ -112,7 +157,7 @@ const AdminDashboard: React.FC = () => {
   })();
 
   const categoryData = (() => {
-    const catMap: any = {};
+    const catMap: Record<string, number> = {};
     products.forEach(p => {
       const cat = p.category || 'Autre';
       catMap[cat] = (catMap[cat] || 0) + 1;
@@ -123,7 +168,7 @@ const AdminDashboard: React.FC = () => {
   const topSellingProducts = (() => {
     const productStats: Record<string, { name: string, image: string, totalSold: number, revenue: number }> = {};
     validOrders.forEach(order => {
-      order.items?.forEach((item: any) => {
+      order.items?.forEach((item: CartItem) => {
         const prodId = item.product?.id || 'unknown';
         if (!productStats[prodId]) {
           productStats[prodId] = { name: item.product?.name || 'Produit inconnu', image: item.product?.image || '', totalSold: 0, revenue: 0 };
@@ -144,14 +189,14 @@ const AdminDashboard: React.FC = () => {
       const { error } = await supabase.from('orders').update({ status: newStatus }).eq('id', orderId);
       if (error) throw error;
       setAllOrders(current => current.map(o => o.id === orderId ? { ...o, status: newStatus } : o));
-    } catch (error) { alert("Erreur lors de la modification du statut."); }
+    } catch { alert("Erreur lors de la modification du statut."); }
   };
 
   // --- ACTIONS PRODUITS ---
   const openAddForm = () => { setFormData(initialFormState); setIsEditing(false); setShowForm(true); };
-  const openEditForm = (product: any) => { setFormData({ ...product, newCategory: '', promo_price: product.promo_price || 0 }); setIsEditing(true); setShowForm(true); };
+  const openEditForm = (product: Inventory) => { setFormData({ ...product, newCategory: '', promo_price: product.promo_price || 0 }); setIsEditing(true); setShowForm(true); };
 
-  const startRowEdit = (product: any) => {
+  const startRowEdit = (product: Inventory) => {
     setEditingRowId(product.id);
     setRowDraft({
       name: product.name || '',
@@ -160,16 +205,17 @@ const AdminDashboard: React.FC = () => {
       promo_price: Number(product.promo_price) || 0,
       instock: Boolean(product.instock),
       category: product.category || '',
-      brand: product.brand || 'Hikvision',
+      brand: product.brand || '',
     });
   };
 
   const cancelRowEdit = () => {
     setEditingRowId(null);
-    setRowDraft({});
+    setRowDraft(initialFormState);
   };
 
   const saveRowEdit = async (productId: string) => {
+    if (!checkPrice(rowDraft.price, rowDraft.promo_price)) return;
     try {
       const payload = {
         ...rowDraft,
@@ -179,8 +225,8 @@ const AdminDashboard: React.FC = () => {
       if (error) throw error;
       setProducts(current => current.map(p => p.id === productId ? { ...p, ...payload } : p));
       cancelRowEdit();
-    } catch (error: any) {
-      alert(`Erreur: ${error.message}`);
+    } catch (error) {
+      alert(`Erreur: ${error instanceof Error ? error.message : "Vérifiez les champs et réessayez."}`);
     }
   };
 
@@ -219,10 +265,12 @@ const AdminDashboard: React.FC = () => {
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
+      if (!checkPrice(formData.price, formData.promo_price)) return;
       const finalCategory = formData.category === 'NEW' ? formData.newCategory : formData.category;
-      const productPayload: any = {
+      const productPayload = {
+        ...(!isEditing && { id: Math.floor(Math.random() * 100000000).toString() }),
         name: formData.name, category: finalCategory, price: formData.price, promo_price: formData.promo_price > 0 ? formData.promo_price : null,
-        description: formData.description, image: formData.image, instock: formData.instock, brand: formData.brand || 'Hikvision', features: [],
+        description: formData.description, image: formData.image, instock: formData.instock, brand: formData.brand || 'Générique', ...(isEditing ? {} : { features: [] }),
       };
 
       if (isEditing && formData.id) {
@@ -230,7 +278,6 @@ const AdminDashboard: React.FC = () => {
         if (error) throw error;
         setProducts(current => current.map(p => p.id === formData.id ? { ...p, ...productPayload } : p));
       } else {
-        productPayload.id = Math.floor(Math.random() * 100000000).toString(); 
         const { data, error } = await supabase.from('products').insert([productPayload]).select();
         if (error) throw error;
         if (data) setProducts([...products, data[0]]);
@@ -238,23 +285,24 @@ const AdminDashboard: React.FC = () => {
 
       if (finalCategory && !categories.includes(finalCategory)) setCategories([...categories, finalCategory]);
       setShowForm(false); setFormData(initialFormState);
-    } catch (error: any) { alert(`Erreur: ${error.message}`); }
+    } catch (error) { alert(`Erreur: ${error instanceof Error ? error.message : "Vérifiez les champs et réessayez."}`); }
   };
 
 // --- ACTIONS BLOG ---
   const openAddBlogForm = () => { setBlogData(initialBlogState); setIsEditingBlog(false); setShowBlogForm(true); };
-  const openEditBlogForm = (post: any) => { setBlogData(post); setIsEditingBlog(true); setShowBlogForm(true); };
+  const openEditBlogForm = (post: Article) => { setBlogData(post); setIsEditingBlog(true); setShowBlogForm(true); };
 
 const handleSaveBlog = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const payload: any = {
+      const payload = {
+        ...(!isEditingBlog && { id: Math.floor(Math.random() * 100000000).toString() }),
         title: blogData.title,
         excerpt: blogData.excerpt,
         content: blogData.content,
         image: blogData.image,
         published: blogData.published,
-        category: 'Actualités' // <-- L'astuce est ici : on envoie une catégorie par défaut
+        category: blogData.category || 'Actualités'
       };
 
       if (isEditingBlog && blogData.id) {
@@ -263,8 +311,6 @@ const handleSaveBlog = async (e: React.FormEvent) => {
         if (error) throw error;
         setBlogPosts(current => current.map(b => b.id === blogData.id ? { ...b, ...payload } : b));
       } else {
-        // AJOUT : On génère un ID aléatoire en texte pour satisfaire la base de données
-        payload.id = Math.floor(Math.random() * 100000000).toString();
 
         const { data, error } = await supabase.from('blog_posts').insert([payload]).select();
         if (error) throw error;
@@ -273,7 +319,7 @@ const handleSaveBlog = async (e: React.FormEvent) => {
 
       setShowBlogForm(false);
       setBlogData(initialBlogState);
-    } catch (error: any) { alert(`Erreur lors de l'enregistrement de l'article: ${error.message}`); }
+    } catch (error) { alert(`Erreur lors de l'enregistrement de l'article: ${error instanceof Error ? error.message : "Vérifiez les champs et réessayez."}`); }
   };
   
   if (loading) return <div className="h-screen flex items-center justify-center font-semibold bg-gray-50">Chargement...</div>;
@@ -354,7 +400,7 @@ const handleSaveBlog = async (e: React.FormEvent) => {
                     <div className="h-72">
                       {salesData.length > 0 ? (
                         <ResponsiveContainer width="100%" height="100%">
-                          <LineChart data={salesData} margin={{ top: 5, right: 20, bottom: 5, left: 0 }}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f3f4f6" /><XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#6b7280', fontSize: 12}} dy={10} /><YAxis axisLine={false} tickLine={false} tick={{fill: '#6b7280', fontSize: 12}} width={80} tickFormatter={(value) => `${value.toLocaleString()} F`} /><RechartsTooltip formatter={(value: number) => [`${value.toLocaleString('fr-FR')} FCFA`, 'Chiffre d\'affaires']} contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }} /><Line type="monotone" dataKey="ventes" stroke={BRAND_COLOR} strokeWidth={3} dot={{ r: 4, fill: BRAND_COLOR, strokeWidth: 2, stroke: '#fff' }} activeDot={{ r: 6 }} /></LineChart>
+                          <LineChart data={salesData} margin={{ top: 5, right: 20, bottom: 5, left: 0 }}><CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f3f4f6" /><XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill: '#6b7280', fontSize: 12}} dy={10} /><YAxis axisLine={false} tickLine={false} tick={{fill: '#6b7280', fontSize: 12}} width={80} tickFormatter={(value) => `${value.toLocaleString()} F`} /><RechartsTooltip formatter={(value) => [`${Number(value ?? 0).toLocaleString('fr-FR')} FCFA`, 'Chiffre d\'affaires']} contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }} /><Line type="monotone" dataKey="ventes" stroke={BRAND_COLOR} strokeWidth={3} dot={{ r: 4, fill: BRAND_COLOR, strokeWidth: 2, stroke: '#fff' }} activeDot={{ r: 6 }} /></LineChart>
                         </ResponsiveContainer>
                       ) : <div className="h-full flex items-center justify-center text-gray-400">Aucune vente enregistrée.</div>}
                     </div>
@@ -364,7 +410,7 @@ const handleSaveBlog = async (e: React.FormEvent) => {
                     <div className="h-60">
                       {categoryData.length > 0 ? (
                         <ResponsiveContainer width="100%" height="100%">
-                          <PieChart><Pie data={categoryData} cx="50%" cy="50%" innerRadius={60} outerRadius={80} paddingAngle={5} dataKey="value">{categoryData.map((entry, index) => <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />)}</Pie><RechartsTooltip formatter={(value: number) => [value, 'Produits']} contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }} /></PieChart>
+                          <PieChart><Pie data={categoryData} cx="50%" cy="50%" innerRadius={60} outerRadius={80} paddingAngle={5} dataKey="value">{categoryData.map((_, index) => <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />)}</Pie><RechartsTooltip formatter={(value) => [Number(value ?? 0), 'Produits']} contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }} /></PieChart>
                         </ResponsiveContainer>
                       ) : <div className="h-full flex items-center justify-center text-gray-400">Aucun produit</div>}
                     </div>
@@ -373,8 +419,8 @@ const handleSaveBlog = async (e: React.FormEvent) => {
                 </div>
 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                  <div className="bg-white border border-gray-100 rounded-xl shadow-sm overflow-hidden flex flex-col"><div className="p-6 border-b border-gray-100 flex justify-between items-center"><h3 className="text-lg font-bold text-gray-800">Commandes récentes</h3></div><div className="overflow-x-auto flex-1"><table className="w-full text-left border-collapse"><thead><tr className="bg-gray-50 border-b border-gray-100 text-xs uppercase tracking-wider text-gray-500"><th className="p-4 font-medium">Commande</th><th className="p-4 font-medium">Statut</th><th className="p-4 font-medium text-right">Total</th></tr></thead><tbody className="divide-y divide-gray-100">{allOrders.slice(0, 5).map((order) => (<tr key={order.id} className="hover:bg-gray-50/50 transition-colors"><td className="p-4"><div className="font-mono text-sm text-gray-900 font-medium">#{order.id.split('-')[0].toUpperCase()}</div><div className="text-xs text-gray-500 mt-0.5">{order.date ? new Date(order.date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) : '-'}</div></td><td className="p-4"><span className={`inline-flex px-2 py-1 text-xs font-bold rounded-md ${order.status?.toLowerCase().includes('attente') || order.status?.toLowerCase().includes('devis') ? 'bg-orange-50 text-orange-700' : order.status?.toLowerCase().includes('terminé') || order.status?.toLowerCase().includes('payé') ? 'bg-green-50 text-green-700' : order.status?.toLowerCase().includes('annulé') ? 'bg-red-50 text-red-700' : 'bg-[#5BA486]/10 text-[#5BA486]'}`}>{order.status || 'En attente'}</span></td><td className="p-4 text-right font-bold text-gray-900">{(order.total || 0).toLocaleString('fr-FR')} FCFA</td></tr>))}</tbody></table></div></div>
-                  <div className="bg-white border border-gray-100 rounded-xl shadow-sm overflow-hidden flex flex-col"><div className="p-6 border-b border-gray-100 flex justify-between items-center"><h3 className="text-lg font-bold text-gray-800 flex items-center gap-2"><Trophy size={20} className="text-yellow-500" /> Les plus vendus</h3></div><div className="p-2 flex-1">{topSellingProducts.length > 0 ? (<div className="divide-y divide-gray-100">{topSellingProducts.map((product, idx) => (<div key={idx} className="p-4 flex items-center justify-between hover:bg-gray-50/50 transition-colors rounded-lg"><div className="flex items-center gap-4"><div className="h-12 w-12 rounded-lg border border-gray-100 bg-white flex items-center justify-center overflow-hidden flex-shrink-0">{product.image ? <ProductImage src={product.image} alt={product.name} className="h-full w-full object-contain bg-white" /> : <ImageIcon size={20} className="text-gray-300" />}</div><div><h4 className="font-bold text-gray-900 text-sm line-clamp-1">{product.name}</h4><p className="text-xs text-gray-500 mt-0.5">{product.totalSold} vente{product.totalSold > 1 ? 's' : ''}</p></div></div><div className="text-right font-bold text-gray-900 text-sm whitespace-nowrap pl-4">{product.revenue.toLocaleString('fr-FR')} F</div></div>))}</div>) : (<div className="h-full flex flex-col items-center justify-center text-gray-400 p-8"><p className="text-sm">Pas assez de ventes.</p></div>)}</div></div>
+                  <div className="bg-white border border-gray-100 rounded-xl shadow-sm overflow-hidden flex flex-col"><div className="p-6 border-b border-gray-100 flex justify-between items-center"><h3 className="text-lg font-bold text-gray-800">Commandes récentes</h3></div><div className="overflow-x-auto flex-1"><table className="w-full text-left border-collapse"><thead><tr className="bg-gray-50 border-b border-gray-100 text-xs uppercase tracking-wider text-gray-500"><th className="p-4 font-medium">Commande</th><th className="p-4 font-medium">Statut</th><th className="p-4 font-medium text-right">Total</th></tr></thead><tbody className="divide-y divide-gray-100">{allOrders.slice(0, 5).map((order) => (<tr key={order.id} className="hover:bg-gray-50/50 transition-colors"><td className="p-4"><div className="font-mono text-sm text-gray-900 font-medium">#{String(order.id).split('-')[0].toUpperCase()}</div><div className="text-xs text-gray-500 mt-0.5">{order.date ? new Date(order.date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) : '-'}</div></td><td className="p-4"><span className={`inline-flex px-2 py-1 text-xs font-bold rounded-md ${order.status?.toLowerCase().includes('attente') || order.status?.toLowerCase().includes('devis') ? 'bg-orange-50 text-orange-700' : order.status?.toLowerCase().includes('terminé') || order.status?.toLowerCase().includes('payé') ? 'bg-green-50 text-green-700' : order.status?.toLowerCase().includes('annulé') ? 'bg-red-50 text-red-700' : 'bg-[#5BA486]/10 text-[#5BA486]'}`}>{order.status || 'En attente'}</span></td><td className="p-4 text-right font-bold text-gray-900">{(order.total || 0).toLocaleString('fr-FR')} FCFA</td></tr>))}</tbody></table></div></div>
+                  <div className="bg-white border border-gray-100 rounded-xl shadow-sm overflow-hidden flex flex-col"><div className="p-6 border-b border-gray-100 flex justify-between items-center"><h3 className="text-lg font-bold text-gray-800 flex items-center gap-2"><Trophy size={20} className="text-yellow-500" /> Les plus vendus</h3></div><div className="p-2 flex-1">{topSellingProducts.length > 0 ? (<div className="divide-y divide-gray-100">{topSellingProducts.map((product, idx) => (<div key={idx} className="p-4 flex items-center justify-between hover:bg-gray-50/50 transition-colors rounded-lg"><div className="flex items-center gap-4"><div className="h-12 w-12 rounded-lg border border-gray-100 bg-white flex items-center justify-center overflow-hidden flex-shrink-0">{!missingPhoto(product) ? <ProductImage src={product.image} alt={product.name} className="h-full w-full object-contain bg-white" /> : <ImageIcon size={20} className="text-gray-300" />}</div><div><h4 className="font-bold text-gray-900 text-sm line-clamp-1">{product.name}</h4><p className="text-xs text-gray-500 mt-0.5">{product.totalSold} vente{product.totalSold > 1 ? 's' : ''}</p></div></div><div className="text-right font-bold text-gray-900 text-sm whitespace-nowrap pl-4">{product.revenue.toLocaleString('fr-FR')} F</div></div>))}</div>) : (<div className="h-full flex flex-col items-center justify-center text-gray-400 p-8"><p className="text-sm">Pas assez de ventes.</p></div>)}</div></div>
                 </div>
               </div>
             )}
@@ -388,7 +434,7 @@ const handleSaveBlog = async (e: React.FormEvent) => {
                     <thead><tr className="bg-gray-50 border-b border-gray-100 text-sm uppercase tracking-wider text-gray-500"><th className="p-4 font-medium">Date & ID</th><th className="p-4 font-medium">Statut</th><th className="p-4 font-medium">Articles</th><th className="p-4 font-medium text-right">Total</th></tr></thead>
                     <tbody className="divide-y divide-gray-100">
                       {allOrders.map((order) => (
-                        <tr key={order.id} className="hover:bg-gray-50/50"><td className="p-4"><div className="font-medium text-gray-900">{order.date ? new Date(order.date).toLocaleDateString('fr-FR', { hour: '2-digit', minute:'2-digit' }) : 'Inconnue'}</div><div className="text-xs text-gray-400 font-mono mt-0.5">#{order.id.split('-')[0].toUpperCase()}</div></td><td className="p-4"><select value={order.status || 'En attente de paiement'} onChange={(e) => handleStatusChange(order.id, e.target.value)} className={`text-xs font-bold rounded-full px-3 py-1.5 cursor-pointer appearance-none outline-none shadow-sm ${order.status?.toLowerCase().includes('attente') || order.status?.toLowerCase().includes('devis') ? 'bg-orange-50 text-orange-700' : order.status?.toLowerCase().includes('terminé') || order.status?.toLowerCase().includes('payé') ? 'bg-green-50 text-green-700' : order.status?.toLowerCase().includes('annulé') ? 'bg-red-50 text-red-700' : 'bg-[#5BA486]/10 text-[#5BA486]'}`}><option value="En attente de paiement">En attente de paiement</option><option value="Devis demandé">Devis demandé</option><option value="Payé">Payé</option><option value="En préparation">En préparation</option><option value="En cours de livraison">En cours de livraison</option><option value="Terminé">Terminé</option><option value="Annulé">Annulé</option></select></td><td className="p-4"><ul className="text-sm text-gray-600 space-y-1">{order.items?.map((item: any, i: number) => (<li key={i}><span className="font-semibold text-gray-900">{item.quantity}x</span> {item.product?.name}</li>))}</ul></td><td className="p-4 text-right font-bold text-gray-900">{(order.total || 0).toLocaleString('fr-FR')} FCFA</td></tr>
+                        <tr key={order.id} className="hover:bg-gray-50/50"><td className="p-4"><div className="font-medium text-gray-900">{order.date ? new Date(order.date).toLocaleDateString('fr-FR', { hour: '2-digit', minute:'2-digit' }) : 'Inconnue'}</div><div className="text-xs text-gray-400 font-mono mt-0.5">#{String(order.id).split('-')[0].toUpperCase()}</div></td><td className="p-4"><select value={order.status || 'En attente de paiement'} onChange={(e) => handleStatusChange(order.id, e.target.value)} className={`text-xs font-bold rounded-full px-3 py-1.5 cursor-pointer appearance-none outline-none shadow-sm ${order.status?.toLowerCase().includes('attente') || order.status?.toLowerCase().includes('devis') ? 'bg-orange-50 text-orange-700' : order.status?.toLowerCase().includes('terminé') || order.status?.toLowerCase().includes('payé') ? 'bg-green-50 text-green-700' : order.status?.toLowerCase().includes('annulé') ? 'bg-red-50 text-red-700' : 'bg-[#5BA486]/10 text-[#5BA486]'}`}><option value="En attente de paiement">En attente de paiement</option><option value="Devis demandé">Devis demandé</option><option value="Payé">Payé</option><option value="En préparation">En préparation</option><option value="En cours de livraison">En cours de livraison</option><option value="Terminé">Terminé</option><option value="Annulé">Annulé</option></select></td><td className="p-4"><ul className="text-sm text-gray-600 space-y-1">{order.items?.map((item: CartItem, i: number) => (<li key={i}><span className="font-semibold text-gray-900">{item.quantity}x</span> {item.product?.name}</li>))}</ul></td><td className="p-4 text-right font-bold text-gray-900">{(order.total || 0).toLocaleString('fr-FR')} FCFA</td></tr>
                       ))}
                     </tbody>
                   </table>
@@ -399,6 +445,23 @@ const handleSaveBlog = async (e: React.FormEvent) => {
             {/* VUE PRODUITS */}
             {activeTab === 'products' && (
               <div>
+                <div className="mb-5 rounded-xl border bg-white p-4">
+                  <h3 className="font-bold text-brand-green-900">Contrôle du catalogue en ligne</h3>
+                  <p className="my-2 text-sm text-slate-600">Un prix de 0 ou 1 FCFA affiche « Sur devis ». Un prix vide masque la fiche. Les lignes de gestion sont automatiquement écartées. Les photos signalées sont celles sans lien exploitable.</p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <input type="search" aria-label="Chercher dans les produits" placeholder="Nom, marque ou référence" value={catalogQuery} onChange={e => { setLimit(50); setCatalogQuery(e.target.value); }} className="min-w-0 flex-1 rounded-lg border p-2" />
+                    <select aria-label="État du catalogue" value={catalogView} onChange={e => { setLimit(50); setCatalogView(e.target.value); }} className="max-w-full rounded-lg border p-2">
+                      <option value="all">Tous les produits</option>
+                      <option value="quote">Sur devis</option>
+                      <option value="photos">Photo à compléter</option>
+                      <option value="brand">Marque à vérifier</option>
+                      <option value="summary">Description à compléter</option>
+                      <option value="hidden">Masqués sur le site</option>
+                      <option value="promo">Prix promotionnel</option>
+                    </select>
+                    <span className="text-sm font-semibold">{filteredRows.length} / {products.length}</span>
+                  </div>
+                </div>
                 {catalogError && <p role="alert" className="mb-4 text-red-600">{catalogError}</p>}
                 {purchasePriceEditor && (
                   <form onSubmit={savePurchasePrice} className="mb-6 rounded-xl border border-gray-200 bg-white p-6">
@@ -428,14 +491,14 @@ const handleSaveBlog = async (e: React.FormEvent) => {
                   <form onSubmit={handleSaveProduct} className="bg-white border border-gray-100 rounded-xl p-6 md:p-8 mb-8 shadow-md">
                     <h3 className="font-bold text-xl text-gray-800 mb-6 border-b border-gray-100 pb-4">{isEditing ? `Modifier : ${formData.name}` : 'Créer un nouveau produit'}</h3>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
-                      <div><label className="block text-sm font-semibold text-gray-700 mb-1.5">Nom du produit *</label><input required type="text" value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:bg-white focus:ring-2" style={{ '--tw-ring-color': BRAND_COLOR } as any} /></div>
-                      <div><label className="block text-sm font-semibold text-gray-700 mb-1.5">Catégorie *</label><select required value={formData.category} onChange={e => setFormData({...formData, category: e.target.value})} className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:bg-white focus:ring-2" style={{ '--tw-ring-color': BRAND_COLOR } as any}><option value="">Sélectionnez...</option>{categories.map(cat => <option key={cat} value={cat} className="capitalize">{cat}</option>)}<option value="NEW" className="font-bold" style={{ color: BRAND_COLOR }}>+ Nouvelle catégorie</option></select>{formData.category === 'NEW' && <input required type="text" placeholder="Nom de la catégorie" value={formData.newCategory} onChange={e => setFormData({...formData, newCategory: e.target.value})} className="mt-3 w-full px-4 py-2 border rounded-lg outline-none" style={{ borderColor: BRAND_COLOR, backgroundColor: `${BRAND_COLOR}10` }} />}</div>
-                      <div><label className="block text-sm font-semibold text-gray-700 mb-1.5">Prix catalogue (FCFA) *</label><input required type="number" min="0" step="0.01" value={formData.price ?? ''} onChange={e => setFormData({...formData, price: e.target.value === '' ? null : Number(e.target.value)})} className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:bg-white focus:ring-2" style={{ '--tw-ring-color': BRAND_COLOR } as any} /></div>
+                      <div><label className="block text-sm font-semibold text-gray-700 mb-1.5">Nom du produit *</label><input required type="text" value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:bg-white focus:ring-2" style={{ '--tw-ring-color': BRAND_COLOR } as React.CSSProperties} /></div>
+                      <div><label className="block text-sm font-semibold text-gray-700 mb-1.5">Catégorie *</label><select required value={formData.category} onChange={e => setFormData({...formData, category: e.target.value})} className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:bg-white focus:ring-2" style={{ '--tw-ring-color': BRAND_COLOR } as React.CSSProperties}><option value="">Sélectionnez...</option>{categories.map(cat => <option key={cat} value={cat} className="capitalize">{cat}</option>)}<option value="NEW" className="font-bold" style={{ color: BRAND_COLOR }}>+ Nouvelle catégorie</option></select>{formData.category === 'NEW' && <input required type="text" placeholder="Nom de la catégorie" value={formData.newCategory} onChange={e => setFormData({...formData, newCategory: e.target.value})} className="mt-3 w-full px-4 py-2 border rounded-lg outline-none" style={{ borderColor: BRAND_COLOR, backgroundColor: `${BRAND_COLOR}10` }} />}</div>
+                      <div><label className="block text-sm font-semibold text-gray-700 mb-1.5">Prix catalogue (FCFA) *</label><input required type="number" min="0" step="0.01" value={formData.price ?? ''} onChange={e => setFormData({...formData, price: e.target.value === '' ? null : Number(e.target.value)})} className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:bg-white focus:ring-2" style={{ '--tw-ring-color': BRAND_COLOR } as React.CSSProperties} /></div>
                       <div><label className="block text-sm font-semibold text-gray-700 mb-1.5">Prix promo (FCFA)</label><input type="number" min="0" value={formData.promo_price || ''} onChange={e => setFormData({...formData, promo_price: Number(e.target.value)})} placeholder="Optionnel" className="w-full px-4 py-2.5 bg-orange-50 border border-orange-200 rounded-lg outline-none focus:ring-2 focus:ring-orange-400" /></div>
-                      <div className="md:col-span-2"><label className="block text-sm font-semibold text-gray-700 mb-1.5 flex items-center gap-2"><ImageIcon size={16}/> Lien de l'image (URL)</label><input type="url" placeholder="https://..." value={formData.image} onChange={e => setFormData({...formData, image: e.target.value})} className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:bg-white focus:ring-2" style={{ '--tw-ring-color': BRAND_COLOR } as any} /></div>
-                      <div><label className="block text-sm font-semibold text-gray-700 mb-1.5">Marque</label><input type="text" value={formData.brand} onChange={e => setFormData({...formData, brand: e.target.value})} className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:bg-white focus:ring-2" style={{ '--tw-ring-color': BRAND_COLOR } as any} /></div>
+                      <div className="md:col-span-2"><label className="block text-sm font-semibold text-gray-700 mb-1.5 flex items-center gap-2"><ImageIcon size={16}/> Lien de l'image (URL)</label><input type="url" placeholder="https://..." value={formData.image} onChange={e => setFormData({...formData, image: e.target.value})} className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:bg-white focus:ring-2" style={{ '--tw-ring-color': BRAND_COLOR } as React.CSSProperties} /></div>
+                      <div><label className="block text-sm font-semibold text-gray-700 mb-1.5">Marque</label><input type="text" value={formData.brand} onChange={e => setFormData({...formData, brand: e.target.value})} className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:bg-white focus:ring-2" style={{ '--tw-ring-color': BRAND_COLOR } as React.CSSProperties} /></div>
                       <div className="flex items-center mt-7"><label className="flex items-center gap-3 cursor-pointer p-2 rounded-lg hover:bg-gray-50 w-full transition-colors"><input type="checkbox" checked={formData.instock} onChange={e => setFormData({...formData, instock: e.target.checked})} className="w-5 h-5 rounded cursor-pointer" style={{ accentColor: BRAND_COLOR }} /><span className={`font-bold ${formData.instock ? 'text-green-600' : 'text-red-500'}`}>{formData.instock ? 'Produit en stock' : 'Rupture de stock'}</span></label></div>
-                      <div className="md:col-span-2"><label className="block text-sm font-semibold text-gray-700 mb-1.5">Description complète</label><textarea rows={3} value={formData.description} onChange={e => setFormData({...formData, description: e.target.value})} className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:bg-white focus:ring-2" style={{ '--tw-ring-color': BRAND_COLOR } as any} /></div>
+                      <div className="md:col-span-2"><label className="block text-sm font-semibold text-gray-700 mb-1.5">Description complète</label><textarea rows={3} value={formData.description} onChange={e => setFormData({...formData, description: e.target.value})} className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:bg-white focus:ring-2" style={{ '--tw-ring-color': BRAND_COLOR } as React.CSSProperties} /></div>
                     </div>
                     <div className="flex justify-end gap-3 mt-8 border-t border-gray-100 pt-6">
                       <button type="button" onClick={() => setShowForm(false)} className="px-5 py-2.5 font-bold text-gray-600 hover:bg-gray-100 rounded-lg">Annuler</button>
@@ -443,11 +506,11 @@ const handleSaveBlog = async (e: React.FormEvent) => {
                     </div>
                   </form>
                 )}
-                <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+                <div className="bg-white rounded-xl shadow-sm border border-gray-100 overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead><tr className="bg-gray-50 border-b border-gray-100 text-sm uppercase tracking-wider text-gray-500"><th className="p-4 font-medium">Image</th><th className="p-4 font-medium">Nom</th><th className="p-4 font-medium text-right">Prix catalogue</th><th className="p-4 font-medium text-right">Prix d’achat</th><th className="p-4 font-medium text-right">Prix promo</th><th className="p-4 font-medium text-center">Stock</th><th className="p-4 font-medium text-center">Action</th></tr></thead>
                     <tbody className="divide-y divide-gray-100">
-                      {products.map((product) => {
+                      {filteredRows.slice(0, limit).map((product) => {
                         const isRowEditing = editingRowId === product.id;
                         return (
                         <tr key={product.id} className="hover:bg-gray-50/50">
@@ -457,7 +520,9 @@ const handleSaveBlog = async (e: React.FormEvent) => {
                             </div>
                           </td>
                           <td className="p-4">
-                            {isRowEditing ? <input value={rowDraft.name} onChange={e => setRowDraft({...rowDraft, name: e.target.value})} className="w-full px-3 py-2 border border-gray-200 rounded-lg" /> : <div className="font-bold text-gray-900">{product.name}</div>}
+                            {isRowEditing ? <input value={rowDraft.name} onChange={e => setRowDraft({...rowDraft, name: e.target.value})} className="w-full px-3 py-2 border border-gray-200 rounded-lg" /> : <div className="font-bold text-gray-900">{product.name}
+                              <p className="text-xs font-medium text-slate-600">Réf. {product.id} · {!isPublicProduct(product) ? 'Masqué' : !validPrice(product.price) ? 'Sur devis' : product.instock ? 'Achat en ligne' : 'Disponibilité à confirmer'}</p>
+                            </div>}
                           </td>
                           <td className="p-4 text-right">
                             {isRowEditing ? <input type="number" min="0" step="0.01" value={rowDraft.price ?? ''} onChange={e => setRowDraft({...rowDraft, price: e.target.value === '' ? null : Number(e.target.value)})} className="w-32 ml-auto px-3 py-2 border border-gray-200 rounded-lg" /> : <span className="font-bold text-gray-900 text-base">{product.price == null ? 'À renseigner' : `${Number(product.price).toLocaleString('fr-FR')} FCFA`}</span>}
@@ -501,6 +566,9 @@ const handleSaveBlog = async (e: React.FormEvent) => {
                       )})}
                     </tbody>
                   </table>
+                  {filteredRows.length > limit && <button type="button" className="m-4 rounded-lg bg-brand-green-800 px-4 py-2 font-bold text-white" onClick={() => setLimit(n => n + 50)}>
+                    Afficher plus de produits ({limit} sur {filteredRows.length})
+                  </button>}
                 </div>
               </div>
             )}
@@ -525,17 +593,17 @@ const handleSaveBlog = async (e: React.FormEvent) => {
                     <div className="space-y-6 mb-6">
                       <div>
                         <label className="block text-sm font-semibold text-gray-700 mb-1.5">Titre de l'article *</label>
-                        <input required type="text" value={blogData.title} onChange={e => setBlogData({...blogData, title: e.target.value})} className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:bg-white focus:ring-2" style={{ '--tw-ring-color': BRAND_COLOR } as any} placeholder="Ex: Comment bien choisir sa caméra de surveillance ?" />
+                        <input required type="text" value={blogData.title} onChange={e => setBlogData({...blogData, title: e.target.value})} className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:bg-white focus:ring-2" style={{ '--tw-ring-color': BRAND_COLOR } as React.CSSProperties} placeholder="Ex: Comment bien choisir sa caméra de surveillance ?" />
                       </div>
 
                       <div>
                         <label className="block text-sm font-semibold text-gray-700 mb-1.5">Extrait (Court résumé) *</label>
-                        <input required type="text" value={blogData.excerpt} onChange={e => setBlogData({...blogData, excerpt: e.target.value})} className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:bg-white focus:ring-2" style={{ '--tw-ring-color': BRAND_COLOR } as any} placeholder="Ce texte s'affichera sur la page d'accueil du blog..." />
+                        <input required type="text" value={blogData.excerpt} onChange={e => setBlogData({...blogData, excerpt: e.target.value})} className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:bg-white focus:ring-2" style={{ '--tw-ring-color': BRAND_COLOR } as React.CSSProperties} placeholder="Ce texte s'affichera sur la page d'accueil du blog..." />
                       </div>
 
                       <div>
                         <label className="block text-sm font-semibold text-gray-700 mb-1.5 flex items-center gap-2"><ImageIcon size={16}/> Image de couverture (URL)</label>
-                        <input type="url" value={blogData.image} onChange={e => setBlogData({...blogData, image: e.target.value})} className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:bg-white focus:ring-2" style={{ '--tw-ring-color': BRAND_COLOR } as any} placeholder="https://..." />
+                        <input type="url" value={blogData.image} onChange={e => setBlogData({...blogData, image: e.target.value})} className="w-full px-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:bg-white focus:ring-2" style={{ '--tw-ring-color': BRAND_COLOR } as React.CSSProperties} placeholder="https://..." />
                       </div>
 
                       <div>
@@ -621,7 +689,7 @@ const handleSaveBlog = async (e: React.FormEvent) => {
                             </span>
                           </td>
                           <td className="p-4 text-center">
-                            <button onClick={() => openEditBlogForm(post)} className="p-2 text-gray-400 rounded-lg hover:bg-gray-100" style={{ '--tw-hover-color': BRAND_COLOR } as any} onMouseEnter={e => e.currentTarget.style.color = BRAND_COLOR} onMouseLeave={e => e.currentTarget.style.color = ''}>
+                            <button onClick={() => openEditBlogForm(post)} className="p-2 text-gray-400 rounded-lg hover:bg-gray-100" style={{ '--tw-hover-color': BRAND_COLOR } as React.CSSProperties} onMouseEnter={e => e.currentTarget.style.color = BRAND_COLOR} onMouseLeave={e => e.currentTarget.style.color = ''}>
                               <Edit2 size={18} className="mx-auto" />
                             </button>
                           </td>

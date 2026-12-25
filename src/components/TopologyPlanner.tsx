@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { 
-  Network, Sliders, FileDown, Trash2, Link as LinkIcon, 
+  Network, Sliders, FileDown,
   Layers, Info, Cable 
 } from 'lucide-react';
 
@@ -414,7 +414,7 @@ const TopologyPlanner: React.FC<TopologyPlannerProps> = ({ items }) => {
               ].map(type => (
                 <button
                   key={type.id}
-                  onClick={() => setCableType(type.id as any)}
+                  onClick={() => setCableType(type.id as Link['type'])}
                   className={`w-full text-left p-2.5 rounded-xl border text-xs transition-all flex items-center gap-2.5 ${cableType === type.id ? 'bg-white border-gray-900 shadow-sm font-bold' : 'bg-transparent border-gray-100 text-gray-600'}`}
                 >
                   <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: type.color }} />

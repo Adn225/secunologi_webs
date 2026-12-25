@@ -57,7 +57,7 @@ const ChatBot: React.FC = () => {
     } else if (lowerMessage.includes('produit')) {
       return 'Nous proposons une large gamme de produits Hikvision, Huawei et EZVIZ : caméras IP, NVR, interphones, alarmes. Consultez notre catalogue !';
     } else if (lowerMessage.includes('horaire')) {
-      return 'Nos horaires : Lundi-Vendredi 8h-18h, Samedi 8h-13h. Notre support technique est disponible 24/7.';
+      return 'Nous ouvrons du lundi au vendredi de 8 h à 17 h et le samedi de 8 h à 13 h. Les urgences sont prises en charge selon le contrat de maintenance.';
     } else if (lowerMessage.includes('installation')) {
       return 'Nos techniciens certifiés assurent l\'installation complète de vos équipements avec garantie. Contactez-nous pour planifier votre intervention.';
     } else {
@@ -66,6 +66,9 @@ const ChatBot: React.FC = () => {
   };
 
   const handleQuickReply = (reply: string) => {
+    if (reply === 'Demander un devis') { window.location.assign('/devis'); return; }
+    if (reply === 'Voir les produits') { window.location.assign('/catalog'); return; }
+    if (reply === 'Service technique') { window.location.assign('/contact?sujet=support'); return; }
     handleSendMessage(reply);
   };
 
@@ -84,8 +87,8 @@ const ChatBot: React.FC = () => {
       {/* Chat Button */}
       {!isOpen && (
         <button
-          onClick={() => setIsOpen(true)}
-          className="fixed bottom-6 right-6 bg-brand-green-600 text-white p-4 rounded-full shadow-lg hover:bg-brand-green-700 transition-colors z-50 animate-pulse"
+          aria-label="Ouvrir l’assistant" onClick={() => setIsOpen(true)}
+          className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 bg-brand-green-800 text-white p-3 sm:p-4 rounded-full shadow-lg hover:bg-brand-green-700 transition-colors z-40"
         >
           <MessageCircle className="h-6 w-6" />
         </button>
@@ -93,15 +96,15 @@ const ChatBot: React.FC = () => {
 
       {/* Chat Window */}
       {isOpen && (
-        <div className="fixed bottom-6 right-6 w-80 h-96 bg-white rounded-lg shadow-xl z-50 flex flex-col">
+        <div className="fixed bottom-4 right-4 w-80 max-w-[calc(100vw-2rem)] max-h-[85dvh] h-[30rem] bg-white rounded-lg shadow-xl z-50 flex flex-col">
           {/* Header */}
-          <div className="bg-brand-green-600 text-white p-4 rounded-t-lg flex items-center justify-between">
+          <div className="bg-brand-green-800 text-white p-4 rounded-t-lg flex items-center justify-between">
             <div className="flex items-center">
               <Bot className="h-5 w-5 mr-2" />
               <span className="font-semibold">Assistant SecunologieCI</span>
             </div>
             <button
-              onClick={() => setIsOpen(false)}
+              aria-label="Fermer l’assistant" onClick={() => setIsOpen(false)}
               className="text-white hover:text-gray-200 transition-colors"
             >
               <X className="h-5 w-5" />
@@ -120,7 +123,7 @@ const ChatBot: React.FC = () => {
                     className={`max-w-xs px-3 py-2 rounded-lg text-sm ${
                       message.isBot
                         ? 'bg-gray-100 text-gray-800'
-                        : 'bg-brand-green-600 text-white'
+                        : 'bg-brand-green-800 text-white'
                     }`}
                   >
                     {message.text}
@@ -149,6 +152,8 @@ const ChatBot: React.FC = () => {
 
             {messages.length > 1 && (
               <div className="mt-4">
+                <a href="/devis" className="mb-2 block rounded-lg bg-brand-green-800 p-2 text-center text-sm font-bold text-white">Préparer un devis</a>
+                <a href="/catalog" className="mb-3 block text-center text-sm font-semibold text-brand-green-900 underline">Voir le catalogue</a>
                 <button
                   onClick={handleBackToMainMenu}
                   className="w-full flex items-center justify-center gap-2 text-sm px-3 py-2 border border-brand-green-200 text-brand-green-700 hover:bg-brand-green-50 rounded transition-colors"
@@ -172,8 +177,8 @@ const ChatBot: React.FC = () => {
                 className="flex-1 px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-brand-green-500 focus:border-transparent"
               />
               <button
-                onClick={handleSendMessage}
-                className="bg-brand-green-600 text-white px-3 py-2 rounded-lg hover:bg-brand-green-700 transition-colors"
+                onClick={() => handleSendMessage()} aria-label="Envoyer à l’assistant"
+                className="bg-brand-green-800 text-white px-3 py-2 rounded-lg hover:bg-brand-green-700 transition-colors"
               >
                 <Send className="h-4 w-4" />
               </button>

@@ -1,5 +1,5 @@
 import ProtectedRoute from './components/ProtectedRoute';
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import { useState, useEffect, lazy, Suspense } from 'react';
 import Header from './components/Header';
 import { AuthProvider } from './contexts/AuthContext';
 import Footer from './components/Footer';
@@ -9,131 +9,181 @@ import { DataProvider } from './contexts/DataContext';
 import { ExperienceProvider, useExperience } from './contexts/ExperienceContext';
 import { Product } from './types';
 import ProductDetailsModal from './components/ProductDetailsModal';
-import AdminDashboard from './pages/AdminDashboard';
-import { supabase } from './utils/supabase';
+import { useData } from './contexts/DataContext';
+import { productPath, callLink } from './utils/contact';
+import { canBuy, unitPrice } from './utils/catalog';
+import { findProject } from './utils/projects';
+import { productImageUrl } from './utils/productImage';
+import logo from './assets/logo.svg';
+const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
+const Project = lazy(() => import('./pages/Project'));
 
 const Home = lazy(() => import('./pages/Home'));
 const Catalog = lazy(() => import('./pages/Catalog'));
 const Services = lazy(() => import('./pages/Services'));
 const About = lazy(() => import('./pages/About'));
 const Blog = lazy(() => import('./pages/Blog'));
-const BlogArticle = lazy(() => import('./pages/BlogArticle')); // <-- NOUVEAU
+const BlogArticle = lazy(() => import('./pages/BlogArticle'));
 const Contact = lazy(() => import('./pages/Contact'));
 const Cart = lazy(() => import('./pages/Cart'));
 const Account = lazy(() => import('./pages/Account'));
 const Signup = lazy(() => import('./pages/Signup'));
 
-// On ajoute 'blog-article' aux pages valides
-const VALID_PAGES = [
-  'home', 'catalog', 'services', 'about', 'blog', 'blog-article', 'contact', 'cart', 'account', 'admin','signup',
-] as const;
-
-type Page = (typeof VALID_PAGES)[number];
-
-// Nouvelle fonction pour lire l'URL et extraire l'ID de l'article si on est sur le blog
-const parseRoute = (path: string) => {
-  const normalized = path.replace(/^\/+/, '').replace(/\/+$/, '').toLowerCase();
-  const parts = normalized.split('/');
-  let page = parts[0] === '' ? 'home' : parts[0];
-  let id = parts[1] || null;
-
-  // Si l'URL est /blog/quelque-chose, c'est la page article
-  if (page === 'blog' && id) {
-    page = 'blog-article';
-  }
-
-  const candidate = (VALID_PAGES as readonly string[]).includes(page) ? (page as Page) : 'home';
-  return { page: candidate, id };
+const pages = {
+  home: ['Sécurité électronique à Abidjan', 'Étude, installation et maintenance de caméras, alarmes, vidéophones et contrôle d’accès en Côte d’Ivoire.'],
+  catalog: ['Catalogue et prix', 'Recherchez une référence, consultez sa disponibilité ou demandez un devis avec installation.'],
+  services: ['Installation et maintenance à Abidjan', 'Étude de site, installation, audit et maintenance de vos équipements de sécurité.'],
+  about: ['Notre équipe en Côte d’Ivoire', 'Découvrez Secunologie, nos métiers et notre adresse à Abobo-Té.'],
+  blog: ['Conseils et actualités', 'Découvrez nos conseils pour choisir et entretenir vos équipements.'],
+  'blog-article': ['Conseils de sécurité', 'Les conseils de Secunologie en Côte d’Ivoire.'],
+  contact: ['Contact et demande de devis', 'Contactez notre équipe à Abidjan par téléphone, WhatsApp ou formulaire.'],
+  devis: ['Préparer mon devis', 'Décrivez votre site et préparez une demande de devis sans créer de compte.'],
+  solutions: ['Solutions par projet', 'Découvrez les solutions pour votre site en Côte d’Ivoire.'],
+  account: ['Espace client', 'Vos demandes et vos commandes.'],
+  cart: ['Panier', 'Vérifiez votre sélection et préparez un devis.'],
+  signup: ['Créer un compte', 'Créez votre espace client.'],
+  admin: ['Administration', 'Administration Secunologie.'],
 };
+type Page = keyof typeof pages;
 
-const AppShell: React.FC = () => {
-  // On initialise l'état avec la nouvelle fonction
-  const initialRoute = parseRoute(window.location.pathname);
-  const [currentPage, setCurrentPage] = useState<Page>(initialRoute.page);
-  const [currentArticleId, setCurrentArticleId] = useState<string | null>(initialRoute.id); // <-- NOUVEAU : Stocke l'ID de l'article
+function readRoute() {
+  const [first, second] = location.pathname.replace(/^\/+/, '').split('/');
+  const key = first.toLowerCase();
+  let id = '';
+  try { id = decodeURIComponent(second || ''); } catch { /* Lien mal formé */ }
+  const page: Page = key === 'blog' && id ? 'blog-article'
+    : Object.prototype.hasOwnProperty.call(pages, key) ? key as Page : 'home';
+  const productId = page === 'catalog' ? id : '';
+  const background = productId && history.state?.fromHome ? 'home' : page;
+  return { page: background, id, productId, query: location.search };
+}
 
-  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+function AppShell() {
+  const [route, setRoute] = useState(readRoute);
+  const [draft, setDraft] = useState('');
+  const { products, productsLoading } = useData();
   const { trackViewedProduct, setGlobalSearch } = useExperience();
+  const { page, id, productId, query } = route;
+  const product = productId ? products.find(p => p.id === productId) : undefined;
+  const project = page === 'solutions' ? findProject(id) : undefined;
 
   useEffect(() => {
-    const onPopState = () => {
-      const route = parseRoute(window.location.pathname);
-      setCurrentPage(route.page);
-      setCurrentArticleId(route.id);
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
+    const pop = () => { setRoute(readRoute()); setDraft(''); };
+    window.addEventListener('popstate', pop);
+    return () => window.removeEventListener('popstate', pop);
   }, []);
 
-  // handleNavigate accepte maintenant un 2ème paramètre optionnel : l'id
-  const handleNavigate = (page: string, id?: string) => {
-    let url = '/';
-    let targetPage = page as Page;
+  useEffect(() => {
+    if (product) trackViewedProduct(product);
+  }, [product, trackViewedProduct]);
 
-    if (page === 'blog-article' && id) {
-      url = `/blog/${id}`;
-      setCurrentArticleId(id);
-    } else {
-      targetPage = (VALID_PAGES as readonly string[]).includes(page as any) ? (page as Page) : 'home';
-      url = targetPage === 'home' ? '/' : `/${targetPage}`;
-      setCurrentArticleId(null);
-    }
+  useEffect(() => {
+    const [name, summary] = pages[page];
+    document.title = (product?.name || project?.title || name) + ' | Secunologie';
+    const description = (product?.description || project?.summary || summary).slice(0, 165);
+    const meta = (selector: string, value: string) => document.querySelector(selector)?.setAttribute('content', value);
+    meta('meta[name="description"]', description);
+    meta('meta[property="og:title"]', document.title);
+    meta('meta[property="og:description"]', description);
+    meta('meta[property="og:url"]', location.origin + location.pathname);
+    const photo = product && productImageUrl(product.image, product.name);
+    const absoluteImage = photo ? new URL(photo, location.origin).href : undefined;
+    meta('meta[property="og:image"]', absoluteImage || new URL(logo, location.origin).href);
+    meta('meta[name="robots"]', ['admin','cart','account','signup'].includes(page) || (productId && !productsLoading && !product)
+      ? 'noindex,follow' : 'index,follow');
+    const company = {
+      '@type': 'LocalBusiness', name: 'Secunologie', url: location.origin + '/',
+      telephone: callLink.slice(4), address: {
+        '@type': 'PostalAddress', addressCountry: 'CI', addressLocality: 'Abidjan',
+        streetAddress: 'Abobo-Té, Carrefour Menuiserie',
+      },
+    };
+    const schema = product && canBuy(product) ? {
+      '@type': 'Product', name: product.name, sku: product.id, image: absoluteImage,
+      description: product.description || undefined,
+      brand: product.brand ? { '@type': 'Brand', name: product.brand } : undefined,
+      offers: {
+        '@type': 'Offer', priceCurrency: 'XOF', price: unitPrice(product),
+        availability: 'https://schema.org/InStock', url: location.origin + productPath(product.id),
+      },
+    } : !productId && (page === 'home' || page === 'contact') ? company : null;
+    if (!schema) return;
+    const linkedData = document.createElement('script');
+    linkedData.type = 'application/ld+json';
+    linkedData.textContent = JSON.stringify({ '@context': 'https://schema.org', ...schema });
+    document.head.appendChild(linkedData);
+    return () => linkedData.remove();
+  }, [page, product, project, productId, productsLoading]);
 
-    setCurrentPage(targetPage);
-    window.history.pushState(null, '', url);
+  function navigate(target: string, key?: string, quote = '') {
+    const base = Object.prototype.hasOwnProperty.call(pages, target) ? target : 'home';
+    let url = base === 'home' ? '/' : '/' + base;
+    if (base === 'blog-article' && key) url = '/blog/' + encodeURIComponent(key);
+    if (base === 'contact' && key) url += '?sujet=' + encodeURIComponent(key);
+    history.pushState(null, '', url);
+    setDraft(quote);
+    setRoute(readRoute());
     window.scrollTo(0, 0);
-  };
+  }
 
-  const handleViewProduct = (product: Product) => {
-    trackViewedProduct(product);
-    setSelectedProduct(product);
-  };
+  function view(p: Product) {
+    history.pushState({ overlay: true, fromHome: page === 'home' }, '', productPath(p.id));
+    setRoute(readRoute());
+  }
 
-  const handleSearch = (term: string, category?: string | null) => {
-    setGlobalSearch(term, category ?? null);
-    handleNavigate('catalog');
-  };
-
-  const renderPage = () => {
-    switch (currentPage) {
-      case 'home': return <Home onNavigate={handleNavigate} onViewProduct={handleViewProduct} />;
-      case 'catalog': return <Catalog onViewProduct={handleViewProduct} />;
-      case 'services': return <Services onNavigate={handleNavigate} />;
-      case 'about': return <About />;
-      
-      case 'blog': return <Blog onNavigate={handleNavigate} />; // <-- MODIFIÉ : On passe handleNavigate
-      case 'blog-article': return <BlogArticle articleId={currentArticleId} onNavigate={handleNavigate} />; // <-- NOUVEAU
-      
-      case 'contact': return <Contact />;
-      case 'cart': return <ProtectedRoute onNavigate={handleNavigate}><Cart onNavigate={handleNavigate} /></ProtectedRoute>;
-      case 'account': return <Account onNavigate={handleNavigate} />;
-      case 'admin': return <ProtectedRoute onNavigate={handleNavigate} requireAdmin><AdminDashboard/></ProtectedRoute>;
-      case 'signup': return <Signup onNavigate={handleNavigate} />;
-      default: return <Home onNavigate={handleNavigate} onViewProduct={handleViewProduct} />;
+  function close() {
+    if (history.state?.overlay) history.back();
+    else {
+      history.replaceState(null, '', '/catalog');
+      setRoute(readRoute());
     }
-  };
+  }
 
-  // ... (Le reste du code, le return() et App() restent identiques) ...
-// N'oubliez pas d'importer votre client Supabase tout en haut du fichier
-// import { supabase } from './chemin/vers/votre/fichier/supabase';
+  function search(term: string, category?: string | null) {
+    setGlobalSearch(term, category ?? null);
+    navigate('catalog');
+  }
+  const quote = (text: string) => navigate('contact', 'devis', text);
 
-
-    // Remplacez 'utilisateurs' par le nom d'une table qui existe VRAIMENT dans votre base
+  function renderPage() {
+    switch (page) {
+      case 'home': return <Home onNavigate={navigate} onViewProduct={view} />;
+      case 'catalog': return <Catalog onViewProduct={view} />;
+      case 'services': return <Services onNavigate={navigate} />;
+      case 'solutions':
+      case 'devis': return <Project key={id} id={id} onQuote={quote} />;
+      case 'about': return <About />;
+      case 'blog': return <Blog onNavigate={navigate} />;
+      case 'blog-article': return <BlogArticle key={id} articleId={id} onNavigate={navigate} />;
+      case 'contact': {
+        const params = new URLSearchParams(query);
+        const selected = params.get('produit');
+        if (selected && productsLoading) return <p role="status" className="p-8">Chargement de la référence…</p>;
+        const p = products.find(item => item.id === selected);
+        return <Contact key={query} topic={params.get('sujet') || ''} draft={draft} product={p} />;
+      }
+      case 'cart': return <Cart onNavigate={navigate} onQuote={quote} />;
+      case 'account': return <Account onNavigate={navigate} />;
+      case 'admin': return <ProtectedRoute onNavigate={navigate} requireAdmin><AdminDashboard /></ProtectedRoute>;
+      case 'signup': return <Signup onNavigate={navigate} />;
+    }
+  }
 
   return (
     <div className="min-h-screen bg-white flex flex-col">
-      <Header currentPage={currentPage} onNavigate={handleNavigate} onSearch={handleSearch} />
+      <Header currentPage={page} onNavigate={navigate} onSearch={search} />
       <main className="flex-1">
-        <Suspense fallback={<div className="p-4">Chargement...</div>}>
-          {renderPage()}
-        </Suspense>
+        {productId && !productsLoading && !product && (
+          <p role="status" className="bg-orange-50 p-4 text-center">Cette référence est indisponible. <a href="/contact?sujet=devis" className="underline">Demander conseil</a></p>
+        )}
+        <Suspense fallback={<p role="status" className="p-6">Chargement…</p>}>{renderPage()}</Suspense>
       </main>
       <Footer />
       <ChatBot />
-      <ProductDetailsModal product={selectedProduct} onClose={() => setSelectedProduct(null)} />
+      {product && <ProductDetailsModal key={product.id} product={product} onClose={close} />}
     </div>
   );
-};
+}
 
 function App() {
   return (

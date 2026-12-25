@@ -1,117 +1,75 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link, Printer, ShoppingCart, X } from 'lucide-react';
+import type { Product } from '../types';
+import { useCart } from '../contexts/CartContext';
+import { useExperience } from '../contexts/ExperienceContext';
+import { canBuy, money, unitPrice } from '../utils/catalog';
+import { productLink } from '../utils/contact';
 import ProductImage from './ProductImage';
-import React, { useEffect } from 'react';
-import { Download, X } from 'lucide-react';
-import { Product } from '../types';
 
-interface ProductDetailsModalProps {
-  product: Product | null;
-  onClose: () => void;
-}
+type Props = { product: Product; onClose: () => void };
 
-const formatPrice = (price: number) => `${new Intl.NumberFormat('fr-FR').format(price)} FCFA`;
-
-const ProductDetailsModal: React.FC<ProductDetailsModalProps> = ({ product, onClose }) => {
+export default function ProductDetailsModal({ product, onClose }: Props) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const { dispatch, ready } = useCart();
+  const { trackAddedToCart } = useExperience();
+  const [copied, setCopied] = useState(false);
+  const [showLink, setShowLink] = useState(false);
+  const link = productLink(product.id);
   useEffect(() => {
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        onClose();
-      }
-    };
+    const element = dialog.current!;
+    element.showModal();
+    const was = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = was; element.close(); };
+  }, []);
 
-    window.addEventListener('keydown', handleEscape);
-    return () => window.removeEventListener('keydown', handleEscape);
-  }, [onClose]);
-
-  if (!product) return null;
-
-  const technicalRows: Array<{ label: string; value: string }> = [
-    { label: 'Marque', value: product.brand },
-    { label: 'Catégorie', value: product.category },
-    { label: 'Disponibilité', value: product.instock ? 'En stock' : 'Vérifiez la disponibilité' },
-    { label: 'Prix', value: formatPrice(product.price) },
-  ];
-
-  const handleDownloadDatasheet = () => {
-    const datasheetContent = [
-      `FICHE TECHNIQUE - ${product.name}`,
-      '',
-      `Marque: ${product.brand}`,
-      `Catégorie: ${product.category}`,
-      `Prix: ${formatPrice(product.price)}`,
-      `Disponibilité: ${product.instock ? 'En stock' : 'Vérifiez la disponibilité'}`,
-      '',
-      'Description:',
-      product.description,
-      '',
-      'Spécifications techniques:',
-      ...product.features.map((feature, index) => `${index + 1}. ${feature}`),
-    ].join('\n');
-
-    const blob = new Blob([datasheetContent], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `fiche-technique-${product.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.txt`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  };
+  async function copyLink() {
+    try { await navigator.clipboard.writeText(link); setCopied(true); }
+    catch { setShowLink(true); }
+  }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={onClose}>
-      <div
-        className="bg-white rounded-xl max-w-4xl w-full max-h-[90vh] overflow-y-auto"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="sticky top-0 bg-white border-b px-6 py-4 flex items-center justify-between">
-          <h2 className="text-xl font-bold text-gray-900">Détails techniques</h2>
-          <button onClick={onClose} className="p-2 rounded-full hover:bg-gray-100" aria-label="Fermer les détails produit">
-            <X className="h-5 w-5 text-gray-600" />
-          </button>
+    <dialog ref={dialog} aria-labelledby="product-name" onCancel={onClose}
+      onClick={e => { if (e.target === e.currentTarget) onClose(); }}
+      className="product-sheet m-auto max-h-[92dvh] w-[94vw] max-w-4xl overflow-y-auto rounded-2xl bg-white text-slate-900 backdrop:bg-black/60">
+      <div>
+        <div className="sticky top-0 z-10 flex items-center justify-between border-b bg-white px-5 py-3">
+          <span className="font-bold text-brand-green-900">Secunologie · Fiche produit</span>
+          <button onClick={onClose} className="rounded-full p-2 hover:bg-gray-100 print:hidden" aria-label="Fermer la fiche"><X size={20} /></button>
         </div>
-
-        <div className="p-6 grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div>
-            <ProductImage src={product.image} alt={product.name} className="w-full h-72 object-contain bg-white rounded-lg" />
-            <h3 className="text-2xl font-semibold mt-4 text-gray-900">{product.name}</h3>
-            <p className="mt-2 text-gray-600">{product.description}</p>
-          </div>
-
-          <div className="space-y-6">
-            <div>
-              <h4 className="text-lg font-semibold text-gray-900 mb-3">Résumé technique</h4>
-              <div className="rounded-lg border border-gray-200 overflow-hidden">
-                {technicalRows.map((row) => (
-                  <div key={row.label} className="grid grid-cols-2 border-b last:border-b-0">
-                    <span className="bg-gray-50 px-3 py-2 text-sm font-medium text-gray-700">{row.label}</span>
-                    <span className="px-3 py-2 text-sm text-gray-800">{row.value}</span>
-                  </div>
-                ))}
-              </div>
+        <div className="grid gap-5 p-5 md:grid-cols-[2fr_3fr] md:p-8">
+          <ProductImage loading="eager" src={product.image} alt={product.name} className="h-40 w-full object-contain md:h-72" />
+          <div className="min-w-0 break-words">
+            <p className="text-sm text-slate-600">{[product.brand, product.category, 'Réf. catalogue ' + product.id].filter(Boolean).join(' · ')}</p>
+            <h2 id="product-name" className="my-3 text-2xl font-bold">{product.name}</h2>
+            <strong className="mr-3 text-xl text-brand-green-900">{money(unitPrice(product))}</strong>
+            {product.promo_price && <del className="text-slate-500">{money(product.price)}</del>}
+            <p className="mt-1 text-sm">{product.instock ? 'En stock' : 'Disponibilité à confirmer'}</p>
+            <div className="my-5 flex flex-wrap gap-2 print:hidden">
+              {canBuy(product) && <button disabled={!ready} onClick={() => {
+                dispatch({ type: 'ADD_ITEM', payload: { product } });
+                trackAddedToCart(product);
+                onClose();
+              }} className="inline-flex items-center gap-2 rounded-lg bg-brand-green-800 px-4 py-3 text-sm font-bold text-white">
+                <ShoppingCart size={17} />Ajouter au panier
+              </button>}
+              <a className="rounded-lg bg-brand-green-50 px-4 py-3 text-sm font-bold text-brand-green-900"
+                href={'/contact?sujet=devis&produit=' + encodeURIComponent(product.id)}>Demander un devis avec pose</a>
             </div>
-
-            <div>
-              <h4 className="text-lg font-semibold text-gray-900 mb-3">Spécifications</h4>
-              <ul className="space-y-2 list-disc list-inside text-gray-700 text-sm">
-                {product.features.map((feature) => (
-                  <li key={feature}>{feature}</li>
-                ))}
-              </ul>
+            <p className="mb-4 text-sm leading-6 text-slate-700">{product.description || 'Contactez notre équipe pour vérifier les caractéristiques et la compatibilité de cette référence.'}</p>
+            {product.features.length > 0 && <ul className="mb-4 list-inside list-disc space-y-1 text-sm">
+              {product.features.map((f, i) => <li key={i}>{f}</li>)}
+            </ul>}
+            <div className="flex flex-wrap gap-4 border-t pt-4 text-sm font-semibold text-brand-green-900 print:hidden">
+              <button className="flex items-center gap-2" onClick={copyLink}><Link size={16} />{copied ? 'Lien copié' : 'Copier le lien'}</button>
+              <button className="flex items-center gap-2" onClick={() => window.print()}><Printer size={16} />Imprimer ou enregistrer en PDF</button>
             </div>
-
-            <button
-              onClick={handleDownloadDatasheet}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-brand-green-600 text-white hover:bg-brand-green-700 transition-colors"
-            >
-              <Download className="h-4 w-4" />
-              Télécharger la fiche technique
-            </button>
+            {showLink && <input className="mt-2 w-full border p-2 print:hidden" readOnly aria-label="Lien de la fiche" onFocus={e => e.target.select()} value={link} />}
+            <p className="mt-6 hidden text-sm print:block">{link}</p>
           </div>
         </div>
       </div>
-    </div>
+    </dialog>
   );
-};
-
-export default ProductDetailsModal;
+}

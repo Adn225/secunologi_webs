@@ -1,33 +1,32 @@
-import React, { useState, useEffect } from 'react'; // 1. On a ajouté useEffect ici !
+import React, { useState } from 'react';
+import type { Product } from '../types';
+import { callLink, phoneDisplay, productLink, whatsapp } from '../utils/contact';
+import { serviceTopics } from '../utils/projects';
 import { useAuth } from '../contexts/AuthContext';
 import { Phone, Mail, MapPin, Clock, MessageCircle, Send } from 'lucide-react';
 import { submitContact } from '../services/api';
 
-const Contact: React.FC = () => {
-  // 2. On récupère l'utilisateur en TOUT premier
-  const { user } = useAuth();
+type ContactProps = { topic: string; draft?: string; product?: Product };
 
-  // 3. On initialise le formulaire avec l'email de l'utilisateur s'il existe
+const Contact: React.FC<ContactProps> = ({ topic, product, draft }) => {
+  const { user } = useAuth();
+  const service = Object.prototype.hasOwnProperty.call(serviceTopics, topic)
+    ? serviceTopics[topic as keyof typeof serviceTopics] : '';
+  const initialMessage = draft || (product
+    ? 'Bonjour Secunologie, je souhaite un devis avec installation pour ' + product.name + ' (réf. ' + product.id + ').\n' + productLink(product.id)
+    : service ? 'Bonjour Secunologie, je souhaite un devis.\n' + service + '.' : '');
   const [formData, setFormData] = useState({
-    name: '',
-    email: user?.email || '', 
-    phone: '',
-    subject: '',
-    message: ''
+    name: user?.user_metadata?.full_name || '',
+    email: user?.email || '',
+    phone: user?.user_metadata?.phone || '',
+    subject: topic === 'maintenance' || topic === 'installation' || topic === 'support' ? topic : initialMessage ? 'devis' : '',
+    message: initialMessage
   });
 
-  // 4. Il FAUT décommenter cette ligne, sinon setStatus() plus bas va faire planter la page !
   const [status, setStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   
-  // 5. Si l'utilisateur met une demi-seconde à charger, on met à jour le formulaire
-  useEffect(() => {
-    if (user?.email) {
-      setFormData(prev => ({ ...prev, email: user.email }));
-    }
-  }, [user]);
-
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     setFormData(prev => ({
       ...prev,
@@ -37,6 +36,12 @@ const Contact: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
+    if (!formData.name.trim() || !formData.message.trim()) {
+      setStatus('error');
+      setStatusMessage('Renseignez votre nom et votre demande.');
+      return;
+    }
     setIsSubmitting(true);
     setStatus('idle');
     setStatusMessage('');
@@ -76,7 +81,7 @@ const Contact: React.FC = () => {
                   <Phone className="h-5 w-5 text-brand-green-600 mr-3 mt-1" />
                   <div>
                     <p className="font-semibold text-gray-900">Téléphone</p>
-                    <p className="text-gray-600">+225 05 963 225 80</p>
+                    <a className="font-semibold text-brand-green-900 underline" href={callLink}>{phoneDisplay}</a>
                   </div>
                 </div>
                 
@@ -84,8 +89,8 @@ const Contact: React.FC = () => {
                   <Mail className="h-5 w-5 text-brand-green-600 mr-3 mt-1" />
                   <div>
                     <p className="font-semibold text-gray-900">Email</p>
-                    <p className="text-gray-600">contact@securologieci.com</p>
-                    <p className="text-gray-600">support@securologieci.com</p>
+                    <p className="break-all text-gray-600">contact@securologieci.com</p>
+                    <p className="break-all text-gray-600">support@securologieci.com</p>
                   </div>
                 </div>
                 
@@ -116,17 +121,18 @@ const Contact: React.FC = () => {
             </div>
 
             {/* Quick Actions */}
-            <div className="bg-brand-green-600 text-white rounded-lg p-6">
+            <div className="bg-brand-green-800 text-white rounded-lg p-6">
               <h3 className="text-lg font-bold mb-4">Actions rapides</h3>
               <div className="space-y-3">
-                <button className="w-full bg-orange-500 hover:bg-orange-600 text-white py-3 rounded-lg font-semibold transition-colors flex items-center justify-center">
+                <a href={callLink} className="w-full bg-orange-700 hover:bg-orange-800 text-white py-3 rounded-lg font-semibold transition-colors flex items-center justify-center">
                   <Phone className="h-4 w-4 mr-2" />
                   Appeler maintenant
-                </button>
-                <button className="w-full bg-brand-green hover:bg-brand-green-dark text-white py-3 rounded-lg font-semibold transition-colors flex items-center justify-center">
+                </a>
+                <a href={whatsapp(formData.message.trim() || undefined)} target="_blank" rel="noreferrer noopener" className="w-full bg-white hover:bg-brand-green-50 text-brand-green-900 py-3 rounded-lg font-semibold transition-colors flex items-center justify-center">
                   <MessageCircle className="h-4 w-4 mr-2" />
-                  Chat WhatsApp
-                </button>
+                  Continuer sur WhatsApp
+                </a>
+                <p className="text-sm">Sans compte ni adresse e-mail, poursuivez sur WhatsApp. Vérifiez le message avant de l’envoyer.</p>
               </div>
             </div>
           </div>
@@ -135,6 +141,9 @@ const Contact: React.FC = () => {
           <div className="lg:col-span-2">
             <div className="bg-white rounded-lg shadow-lg p-6">
               <h2 className="text-2xl font-bold text-gray-900 mb-6">Envoyez-nous un message</h2>
+              {initialMessage && <p className="mb-5 rounded-lg bg-brand-green-50 p-4 text-sm leading-6 text-brand-green-900">
+                Votre demande est préremplie. Vous pouvez la modifier et préciser votre commune avant l’envoi.
+              </p>}
               
               <form onSubmit={handleSubmit} className="space-y-6">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -224,14 +233,14 @@ const Contact: React.FC = () => {
                 
                 <button
                   type="submit"
-                  className="w-full bg-brand-green-600 text-white py-4 rounded-lg font-semibold hover:bg-brand-green-700 transition-colors flex items-center justify-center disabled:opacity-70 disabled:cursor-not-allowed"
+                  className="w-full bg-brand-green-800 text-white py-4 rounded-lg font-semibold hover:bg-brand-green-700 transition-colors flex items-center justify-center disabled:opacity-70 disabled:cursor-not-allowed"
                   disabled={isSubmitting}
                 >
                   <Send className="h-5 w-5 mr-2" />
                   {isSubmitting ? 'Envoi en cours...' : 'Envoyer le message'}
                 </button>
                 {status !== 'idle' && statusMessage && (
-                  <p className={`text-center ${status === 'success' ? 'text-brand-green' : 'text-red-600'}`}>
+                  <p role="status" className={`text-center ${status === 'success' ? 'text-brand-green-900' : 'text-red-600'}`}>
                     {statusMessage}
                   </p>
                 )}

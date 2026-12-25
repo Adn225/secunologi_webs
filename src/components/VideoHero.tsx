@@ -70,7 +70,7 @@ export default function VideoHero({ settings, onNavigate }: VideoHeroProps) {
           <button
             type="button"
             onClick={() => onNavigate(button_page)}
-            className="mt-7 inline-flex items-center gap-2 rounded-lg bg-orange-600 px-5 py-3 font-semibold text-white hover:bg-orange-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
+            className="mt-7 inline-flex items-center gap-2 rounded-lg bg-orange-700 px-5 py-3 font-semibold text-white hover:bg-orange-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
           >
             {button_label}
             <ArrowRight size={18} aria-hidden="true" />

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../utils/supabase';
+import { visibleArticle } from '../utils/catalog';
 import { Calendar, ArrowRight, BookOpen } from 'lucide-react';
 
 // On ajoute les Props
@@ -8,11 +9,12 @@ interface BlogProps {
 }
 
 const Blog: React.FC<BlogProps> = ({ onNavigate }) => {
-  const [posts, setPosts] = useState<any[]>([]);
+  const [posts, setPosts] = useState<Array<{ id: string; title: string; excerpt: string; created_at: string; category: string; image: string }>>([]);
+  const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
 
   // La couleur de votre charte graphique
-  const BRAND_COLOR = '#5BA486';
+  const BRAND_COLOR = '#356D57';
 
   useEffect(() => {
     const fetchPosts = async () => {
@@ -24,8 +26,9 @@ const Blog: React.FC<BlogProps> = ({ onNavigate }) => {
         .eq('published', true)
         .order('created_at', { ascending: false });
 
+      if (error) setFailed(true);
       if (data) {
-        setPosts(data);
+        setPosts(data.filter(post => visibleArticle(post.title)));
       }
       setLoading(false);
     };
@@ -58,7 +61,7 @@ const Blog: React.FC<BlogProps> = ({ onNavigate }) => {
 
       {/* GRILLE DES ARTICLES */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        {posts.length === 0 ? (
+        {failed ? <p role="alert">Les articles sont momentanément indisponibles.</p> : posts.length === 0 ? (
           <div className="text-center bg-white p-16 rounded-2xl shadow-sm border border-gray-100">
             <BookOpen size={64} className="mx-auto text-gray-200 mb-6" />
             <h3 className="text-2xl font-bold text-gray-800 mb-2">Aucun article pour le moment</h3>

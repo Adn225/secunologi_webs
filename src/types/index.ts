@@ -4,6 +4,7 @@ export interface Product {
   brand: string;
   category: string;
   price: number;
+  promo_price?: number | null;
   image: string;
   description: string;
   features: string[];

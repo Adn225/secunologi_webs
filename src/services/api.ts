@@ -1,49 +1,40 @@
 import { supabase } from '../utils/supabase';
-import { Product, BlogPost, Promotion } from '../types';
+import type { Product } from '../types';
+import { isPublicProduct, storefrontProduct } from '../utils/catalog';
 
-export const fetchProducts = async (): Promise<Product[]> => {
-  const { data, error } = await supabase
-    .from('products')
-    .select('*')
-    .not('price', 'is', null)
-    .order('category', { ascending: true });
+const fields = 'id,name,brand,category,price,promo_price,image,description,features,instock';
 
-  if (error) {
-    console.error('Erreur lors de la récupération des produits:', error);
-    throw new Error('Erreur réseau lors du chargement des produits.');
+function publicQuery() {
+  return supabase.from('products').select(fields).not('price', 'is', null);
+}
+
+export async function fetchProducts(): Promise<Product[]> {
+  // Separate server batches from the visible 24-item pages. Keep a stable sort
+  // so two consecutive requests never split a category in a random order.
+  const result = new Map<string, Product>();
+  const size = 500;
+  for (let start = 0; ; start += size) {
+    const { data, error } = await publicQuery().order('category').order('id').range(start, start + size - 1);
+    if (error) throw new Error('Impossible de charger le catalogue.');
+    for (const row of data) {
+      if (isPublicProduct(row)) result.set(String(row.id), storefrontProduct(row));
+    }
+    if (data.length < size) break;
   }
+  return [...result.values()];
+}
 
-  return data ? (data as Product[]) : [];
-};
-
-export const fetchBlogPosts = async (): Promise<BlogPost[]> => {
-  const { data, error } = await supabase
-    .from('blog_posts')
-    .select('*')
-    .order('date', { ascending: false });
-
-  if (error) {
-    console.error('Erreur lors de la récupération des articles:', error);
-    throw new Error('Erreur réseau lors du chargement des articles.');
+export async function fetchCartProducts(ids: string[]) {
+  const result: Product[] = [];
+  const unique = [...new Set(ids)];
+  for (let start = 0; start < unique.length; start += 40) {
+    const { data, error } = await publicQuery().in('id', unique.slice(start, start + 40));
+    if (error) throw new Error('Vérification des articles indisponible. Veuillez réessayer.');
+    result.push(...data.filter(isPublicProduct).map(storefrontProduct));
   }
+  return result;
+}
 
-  return data ? (data as BlogPost[]) : [];
-};
-
-export const fetchPromotions = async (): Promise<Promotion[]> => {
-  const { data, error } = await supabase
-    .from('promotions')
-    .select('*')
-    .order('startDate', { ascending: true });
-
-  if (error) {
-    console.error('Erreur lors de la récupération des promotions:', error);
-    throw new Error('Erreur réseau lors du chargement des promotions.');
-  }
-
-  return data ? (data as Promotion[]) : [];
-};
-// Définition des types pour le formulaire
 export interface ContactPayload {
   name: string;
   email: string;

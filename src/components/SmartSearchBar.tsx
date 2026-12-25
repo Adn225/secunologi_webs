@@ -1,21 +1,23 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { Search, Mic, History, Sparkles } from 'lucide-react';
+import { Search, History, Sparkles } from 'lucide-react';
 import { useExperience } from '../contexts/ExperienceContext';
 import { useData } from '../contexts/DataContext';
 
+import { searchProducts } from '../utils/catalog';
+
 interface SmartSearchBarProps {
+  mobile?: boolean;
   onSearch: (term: string, category?: string | null) => void;
 }
 
 const DEFAULT_CATEGORY = 'Toutes les catégories';
 
-const SmartSearchBar: React.FC<SmartSearchBarProps> = ({ onSearch }) => {
+const SmartSearchBar: React.FC<SmartSearchBarProps> = ({ onSearch, mobile }) => {
   const { products, productsLoading, productsError } = useData();
   const { recentSearches, trackSearch } = useExperience();
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<string>(DEFAULT_CATEGORY);
   const [showPanel, setShowPanel] = useState(false);
-  const [voiceHint, setVoiceHint] = useState('');
 
   const categories = useMemo(() => {
     return [DEFAULT_CATEGORY, ...new Set(products.map(product => product.category))];
@@ -27,36 +29,9 @@ const SmartSearchBar: React.FC<SmartSearchBarProps> = ({ onSearch }) => {
     }
   }, [categories, category]);
 
-  useEffect(() => {
-    if (!voiceHint) return;
-    const timeout = window.setTimeout(() => setVoiceHint(''), 2200);
-    return () => window.clearTimeout(timeout);
-  }, [voiceHint]);
-
   const filteredSuggestions = useMemo(() => {
-    if (products.length === 0) {
-      return [];
-    }
-
-    const normalizedQuery = query.trim().toLowerCase();
-    const normalizedCategory = category === DEFAULT_CATEGORY ? null : category;
-
-    if (!normalizedQuery) {
-      return products
-        .filter(product => !normalizedCategory || product.category === normalizedCategory)
-        .slice(0, 4);
-    }
-
-    return products
-      .filter(product => {
-        const matchesCategory = !normalizedCategory || product.category === normalizedCategory;
-        if (!matchesCategory) {
-          return false;
-        }
-        const haystack = `${product.name} ${product.description} ${product.brand}`.toLowerCase();
-        return haystack.includes(normalizedQuery);
-      })
-      .slice(0, 5);
+    const scoped = category === DEFAULT_CATEGORY ? products : products.filter(p => p.category === category);
+    return searchProducts(scoped, query).slice(0, 5);
   }, [products, query, category]);
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
@@ -86,18 +61,14 @@ const SmartSearchBar: React.FC<SmartSearchBarProps> = ({ onSearch }) => {
     setShowPanel(false);
   };
 
-  const handleVoiceSearch = () => {
-    setVoiceHint('Recherche vocale bientôt disponible');
-  };
-
   return (
     <div className="relative w-full max-w-xl 2xl:max-w-2xl">
       <form
         onSubmit={handleSubmit}
         className="flex bg-white rounded-full shadow-inner focus-within:ring-2 focus-within:ring-brand-green-500 overflow-hidden"
       >
-        <div className="hidden xl:flex items-center w-40 min-w-0 px-3 text-sm text-gray-600 border-r border-gray-200 bg-gray-50">
-          <select
+        <div className="hidden 2xl:flex items-center w-32 min-w-0 px-3 text-sm text-gray-600 border-r border-gray-200 bg-gray-50">
+          <select aria-label="Catégorie de recherche"
             value={category}
             onChange={(event) => setCategory(event.target.value)}
             className="w-full bg-transparent focus:outline-none truncate"
@@ -110,42 +81,31 @@ const SmartSearchBar: React.FC<SmartSearchBarProps> = ({ onSearch }) => {
             ))}
           </select>
         </div>
-        <div className="flex-1 flex items-center px-4">
+        <div className="flex-1 min-w-0 flex items-center px-3 py-3">
           <Search className="h-5 w-5 text-gray-400 mr-3" />
           <input
-            type="text"
+            type="search" id={mobile ? 'mobile-search' : 'header-search'} aria-label="Rechercher dans le catalogue"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onFocus={() => setShowPanel(true)}
             onBlur={() => window.setTimeout(() => setShowPanel(false), 120)}
-            placeholder="Rechercher une caméra, un pack ou une marque..."
+            placeholder="Produit, marque, référence"
             className="w-full bg-transparent focus:outline-none text-sm"
           />
         </div>
-        <button
-          type="button"
-          onClick={handleVoiceSearch}
-          className="px-4 text-gray-500 hover:text-brand-green-600 transition-colors"
-          aria-label="Recherche vocale"
-        >
-          <Mic className="h-5 w-5" />
-        </button>
+
         <button
           type="submit"
-          className="px-6 bg-brand-green-600 text-white font-semibold hover:bg-brand-green-700 transition-colors"
+          aria-label="Rechercher" className="shrink-0 px-4 bg-brand-green-800 text-white text-sm font-semibold hover:bg-brand-green-900 transition-colors"
         >
           Rechercher
         </button>
       </form>
 
-      {voiceHint && (
-        <div className="absolute right-0 -bottom-10 bg-gray-900 text-white text-xs px-3 py-1 rounded-full">
-          {voiceHint}
-        </div>
-      )}
+
 
       {showPanel && (
-        <div className="absolute left-0 right-0 mt-2 bg-white rounded-xl shadow-2xl border border-gray-100 z-40 p-4">
+        <div className="absolute left-0 right-0 mt-2 bg-white rounded-xl shadow-2xl border border-gray-100 z-40 p-4 max-h-[55dvh] overflow-auto break-words">
           {recentSearches.length > 0 && (
             <div className="mb-3">
               <div className="flex items-center text-xs font-semibold uppercase text-gray-400 mb-2">
@@ -195,7 +155,7 @@ const SmartSearchBar: React.FC<SmartSearchBarProps> = ({ onSearch }) => {
                   >
                     <p className="text-sm font-medium text-gray-900">{product.name}</p>
                     <p className="text-xs text-gray-500">
-                      {product.brand} · {product.category}
+                      {[product.brand, product.category].filter(Boolean).join(' · ')}
                     </p>
                   </button>
                 </li>
