@@ -13,7 +13,7 @@ type Props = { onNavigate: (page: string) => void; onQuote: (text: string) => vo
 type RequestType = 'order' | 'devis';
 
 export default function Cart({ onNavigate, onQuote }: Props) {
-  const { state: { items, total }, ready, notice, dispatch } = useCart();
+  const { state: { items, total }, ready, notice, dispatch, finishCheckout } = useCart();
   const { user } = useAuth();
   const [showLargePlan, setShowLargePlan] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -54,8 +54,8 @@ export default function Cart({ onNavigate, onQuote }: Props) {
         const retry = await supabase.from('orders').insert([{ ...payload, user_id: user.id }]);
         if (retry.error) throw retry.error;
       }
+      await finishCheckout(verified);
       setSuccess(method);
-      dispatch({ type: 'CLEAR_CART' });
       window.scrollTo(0, 0);
     } catch {
       setError('Impossible de confirmer l’enregistrement. Vérifiez votre espace client avant de réessayer.');
@@ -75,7 +75,9 @@ export default function Cart({ onNavigate, onQuote }: Props) {
       <div className="mx-auto max-w-6xl">
         {notice && <p role="status" className="mb-4 rounded-xl bg-orange-50 p-4 text-orange-900">{notice}</p>}
         {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-4 text-red-800">{error}</p>}
-        {!ready ? (
+        {submitting && !items.length ? (
+          <p role="status">Demande enregistrée. Mise à jour du panier…</p>
+        ) : !ready ? (
           <p role="status">{notice ? 'Rechargez la page pour réessayer.' : 'Vérification du panier…'}</p>
         ) : success ? (
           <section className="mx-auto max-w-lg space-y-5 rounded-2xl bg-white p-8 text-center">

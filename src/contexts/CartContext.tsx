@@ -11,12 +11,13 @@ type Action =
   | { type: 'ADD_ITEM'; payload: { product: Product; quantity?: number } }
   | { type: 'REMOVE_ITEM'; payload: string }
   | { type: 'UPDATE_QUANTITY'; payload: { id: string; quantity: number } }
-  | { type: 'CLEAR_CART' }
+  | { type: 'REMOVE_CONFIRMED'; payload: CartItem[] }
   | { type: 'SET_CART'; payload: CartItem[] };
 
 const CartContext = createContext<{
   state: { items: CartItem[]; total: number };
   dispatch: Dispatch<Action>;
+  finishCheckout: (confirmed: CartItem[]) => Promise<void>;
   ready: boolean;
   notice: string;
 } | null>(null);
@@ -38,7 +39,13 @@ function reducer(items: CartItem[], action: Action): CartItem[] {
       return items.map(i => i.product.id === id ? { ...i, quantity } : i);
     }
     case 'REMOVE_ITEM': return items.filter(i => i.product.id !== action.payload);
-    case 'CLEAR_CART': return [];
+    case 'REMOVE_CONFIRMED': {
+      const ordered = new Map(action.payload.map(i => [i.product.id, i.quantity]));
+      return items.flatMap(item => {
+        const quantity = item.quantity - (ordered.get(item.product.id) ?? 0);
+        return quantity > 0 ? [{ ...item, quantity }] : [];
+      });
+    }
     case 'SET_CART': return action.payload.filter(validItem);
   }
 }
@@ -78,9 +85,13 @@ async function sync(userId: string, previous: Row[], next: Row[]) {
         .eq('user_id', userId).eq('product_id', row.product_id);
     if (error) throw error;
   }
-  if (before.size) {
+  await removeCloudRows(userId, [...before.keys()]);
+}
+
+async function removeCloudRows(userId: string, ids: string[]) {
+  for (let start = 0; start < ids.length; start += 40) {
     const { error } = await supabase.from('cart_items').delete()
-      .eq('user_id', userId).in('product_id', [...before.keys()]);
+      .eq('user_id', userId).in('product_id', ids.slice(start, start + 40));
     if (error) throw error;
   }
 }
@@ -153,9 +164,33 @@ function SessionCart({ children, userId }: { children: ReactNode; userId?: strin
     });
   }, [items, userId, ready]);
 
+  // Once an order exists, clean up only its lines, even if a previous
+  // cart update failed. A retry must never issue another order.
+  function finishCheckout(confirmed: CartItem[]) {
+    if (!userId) return Promise.resolve();
+    const ids = new Set(confirmed.map(item => item.product.id));
+    previous.current = previous.current.filter(row => !ids.has(String(row.product_id)));
+    queue.current = queue.current.then(async () => {
+      const guest = readGuest(true);
+      if (guest.length) writeGuest(guest.filter(row => !ids.has(String(row.product_id))));
+      try {
+        await removeCloudRows(userId, [...ids]);
+      } catch {
+        await removeCloudRows(userId, [...ids]);
+      }
+      disabled.current = false;
+      setNotice('');
+    }).catch(() => {
+      disabled.current = true;
+      setNotice('Votre demande est enregistrée. Certains articles peuvent rester dans le panier en ligne. Vérifiez votre historique avant toute nouvelle commande.');
+    });
+    dispatch({ type: 'REMOVE_CONFIRMED', payload: confirmed });
+    return queue.current;
+  }
+
   return (
     <CartContext.Provider value={{
-      state: { items, total: cartTotal(items) }, dispatch, ready, notice: productsError || notice,
+      state: { items, total: cartTotal(items) }, dispatch, finishCheckout, ready, notice: productsError || notice,
     }}>
       {children}
     </CartContext.Provider>
